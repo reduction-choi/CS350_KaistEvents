@@ -5,7 +5,6 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
-    // 백엔드 연결 시 주석 해제
-    // proxy: { '/api': 'http://localhost:4000' },
+    proxy: { '/api': 'http://localhost:4000' },
   },
 });
