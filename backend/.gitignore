@@ -1,0 +1,5 @@
+node_modules/
+.env
+kaist_debug/
+__pycache__/
+mail/
