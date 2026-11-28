@@ -1,28 +1,46 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { USE_MOCK } from '../services/config';
-import type { UserRole } from '../types';
+import { authService } from '../services/authService';
+import type { DevUser } from '../types';
 
 export default function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [mockRole, setMockRole] = useState<UserRole>('general');
+  const [users, setUsers] = useState<DevUser[]>([]);
+  const [selectedUserId, setSelectedUserId] = useState('');
   const [error, setError] = useState('');
+  const [loadingUsers, setLoadingUsers] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
-  const onSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    let active = true;
+    authService.devUsers()
+      .then((availableUsers) => {
+        if (!active) return;
+        setUsers(availableUsers);
+        setSelectedUserId(availableUsers.find((user) => user.id === 'student')?.id ?? availableUsers[0]?.id ?? '');
+      })
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : 'Sample users could not be loaded.');
+      })
+      .finally(() => {
+        if (active) setLoadingUsers(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  const onSubmit = async (event: FormEvent) => {
+    event.preventDefault();
     setError('');
     setSubmitting(true);
     try {
-      // TODO(backend): 현재 mock 모드에서는 아무 값이나 로그인 성공
-      await login({ email, password, mockRole });
+      const selectedUser = users.find(({ id }) => id === selectedUserId);
+      if (!selectedUser) throw new Error('Choose a sample user.');
+      await login({ email: selectedUser.email, password: '', devUserId: selectedUser.id });
       navigate('/events');
     } catch (err) {
-      setError(err instanceof Error ? err.message : '로그인에 실패했습니다.');
+      setError(err instanceof Error ? err.message : 'Unable to switch sample user.');
     } finally {
       setSubmitting(false);
     }
@@ -32,34 +50,32 @@ export default function LoginPage() {
     <div className="auth-wrap">
       <form className="card auth-card" onSubmit={onSubmit}>
         <h1>KAIST Events</h1>
-        <p className="muted">캠퍼스의 모든 이벤트를 한 곳에서</p>
+        <p className="muted">Development and test sample accounts</p>
 
-        <label>
-          이메일
-          <input type="email" placeholder="you@kaist.ac.kr" value={email} onChange={(e) => setEmail(e.target.value)} />
-        </label>
-        <label>
-          비밀번호
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-        </label>
+        <label htmlFor="sample-user">Sample user</label>
+        <select
+          id="sample-user"
+          value={selectedUserId}
+          onChange={(event) => setSelectedUserId(event.target.value)}
+          disabled={loadingUsers || users.length === 0 || submitting}
+        >
+          {users.map((user) => (
+            <option key={user.id} value={user.id}>
+              {user.name} — {user.role}{user.accountStatus === 'SUSPENDED' ? ' — Suspended' : ''}
+            </option>
+          ))}
+        </select>
 
-        {USE_MOCK && (
-          <label className="dev-only">
-            [개발용] 로그인 역할
-            <select value={mockRole} onChange={(e) => setMockRole(e.target.value as UserRole)}>
-              <option value="general">일반</option>
-              <option value="registrant">등록자</option>
-              <option value="admin">Admin</option>
-            </select>
-          </label>
+        {loadingUsers && <p className="muted" role="status">Loading sample users…</p>}
+        {!loadingUsers && users.length === 0 && !error && (
+          <p className="muted">Sample identities are available only when the backend explicitly runs in development or test mode.</p>
         )}
-
-        {error && <p className="error">{error}</p>}
-        <button className="btn primary" disabled={submitting}>
-          {submitting ? '로그인 중…' : '로그인'}
+        {error && <p className="error" role="alert">{error}</p>}
+        <button className="btn primary" disabled={loadingUsers || users.length === 0 || submitting}>
+          {submitting ? 'Switching…' : 'Continue as sample user'}
         </button>
         <p className="muted small">
-          계정이 없나요? <Link to="/register">회원가입</Link>
+          Need an account? <Link to="/register">Register</Link>
         </p>
       </form>
     </div>

@@ -34,6 +34,57 @@ export interface AuthResponse {
   token: string;
 }
 
+export interface DevUser {
+  id: string;
+  name: string;
+  email: string;
+  role: 'STUDENT' | 'ADMIN';
+  accountStatus: 'ACTIVE' | 'SUSPENDED';
+}
+
+export type EnrollmentStatus = 'REGISTERED' | 'WAITLISTED' | 'STUDENT_CANCELLED' | 'EVENT_CANCELLED';
+export type EnrollmentVisibility = 'PRIVATE' | 'PUBLIC';
+export type MyEventsTab = 'upcoming' | 'past' | 'cancelled';
+
+export interface MyEventItem {
+  enrollmentId: string;
+  tab: MyEventsTab;
+  status: EnrollmentStatus;
+  visibility: EnrollmentVisibility;
+  enqueuedAt: string | null;
+  registeredAt: string | null;
+  promotedAt: string | null;
+  cancelledAt: string | null;
+  waitlistPosition: number | null;
+  visibilityEditable: boolean;
+  cancellationDeadline?: string;
+  cancellation?: {
+    status: EnrollmentStatus;
+    cancelledAt: string | null;
+    eventReason: string | null;
+  };
+  answers?: Array<{ question: string; answer: string }>;
+  event: {
+    title: string;
+    organizationName: string;
+    startAt: string;
+    endAt: string;
+    location?: string;
+    deleted: boolean;
+    state?: 'PUBLISHED' | 'REGISTRATION_CLOSED' | 'COMPLETED' | 'CANCELLED';
+    cancelledAt?: string | null;
+    cancellationReason?: string | null;
+  };
+}
+
+export interface MyEventsPage {
+  items: MyEventItem[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
 export interface KaistEvent {
   id: string;
   title: string;

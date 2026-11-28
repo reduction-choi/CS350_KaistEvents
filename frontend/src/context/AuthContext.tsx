@@ -1,11 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { authService } from '../services/authService';
-import type { LoginRequest, User, UserRole } from '../types';
+import type { LoginRequest, User } from '../types';
 
 interface AuthContextValue {
   user: User | null;
   loading: boolean;
-  login: (req: LoginRequest & { mockRole?: UserRole }) => Promise<User>;
+  login: (req: LoginRequest & { devUserId?: string }) => Promise<User>;
   logout: () => Promise<void>;
 }
 
@@ -16,13 +16,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    authService.me().then((u) => {
-      setUser(u);
-      setLoading(false);
-    });
+    let active = true;
+    authService.me()
+      .then((u) => {
+        if (active) setUser(u);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
   }, []);
 
-  const login = useCallback(async (req: LoginRequest & { mockRole?: UserRole }) => {
+  const login = useCallback(async (req: LoginRequest & { devUserId?: string }) => {
     const { user } = await authService.login(req);
     setUser(user);
     return user;
