@@ -4,6 +4,7 @@ import { AuthProvider } from './context/AuthContext';
 import AdminPage from './pages/adminpage';
 import EventPage from './pages/eventpage';
 import LoginPage from './pages/loginpage';
+import MyEventsPage from './pages/MyEventsPage';
 import RegisterPage from './pages/registerpage';
 
 export default function App() {
@@ -18,6 +19,22 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <EventPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/my-events"
+            element={
+              <ProtectedRoute>
+                <MyEventsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/my-events/:enrollmentId"
+            element={
+              <ProtectedRoute>
+                <MyEventsPage />
               </ProtectedRoute>
             }
           />

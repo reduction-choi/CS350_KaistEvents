@@ -1,7 +1,7 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
-const ROLE_LABEL = { admin: 'Admin', registrant: '등록자', general: '일반' } as const;
+const ROLE_LABEL = { admin: 'Admin', registrant: 'Organizer', general: 'Student' } as const;
 
 export default function Header() {
   const { user, logout } = useAuth();
@@ -12,7 +12,8 @@ export default function Header() {
       <Link to="/events" className="logo">KAIST Events</Link>
       {user && (
         <nav className="nav">
-          {user.role === 'admin' && <Link to="/admin">등록자 승인</Link>}
+          <Link to="/my-events">My Events</Link>
+          {user.role === 'admin' && <Link to="/admin">Organizer approvals</Link>}
           <span className="badge">{ROLE_LABEL[user.role]}</span>
           <span>{user.name}</span>
           <button
@@ -22,7 +23,7 @@ export default function Header() {
               navigate('/login');
             }}
           >
-            로그아웃
+            Log out
           </button>
         </nav>
       )}
