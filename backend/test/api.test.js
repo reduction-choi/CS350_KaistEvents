@@ -1,0 +1,664 @@
+/**
+ * Integration tests for the SRS acceptance scenarios (Section 6.3, AT-01..AT-20).
+ * They need a disposable LOCAL PostgreSQL database:
+ *
+ *   TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ke_test npm test
+ *
+ * WARNING: every KAIST Events table in that database is dropped and recreated, so only
+ * localhost URLs are accepted. Never point this at the real (Supabase) database.
+ * Without TEST_DATABASE_URL these tests are skipped.
+ */
+import assert from 'node:assert/strict';
+import { after, before, describe, test } from 'node:test';
+import { randomUUID, createHash, randomBytes } from 'node:crypto';
+
+const TEST_URL = process.env.TEST_DATABASE_URL;
+const skip = !TEST_URL && 'TEST_DATABASE_URL is not set';
+
+let base;
+let server;
+let mods;
+let current = new Date('2027-03-10T03:00:00.000Z'); // 12:00 KST
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64',
+);
+let passwordHash;
+const PASSWORD = 'correct horse battery';
+
+const setNow = (date) => { current = new Date(date); };
+const advance = (ms) => { current = new Date(current.getTime() + ms); };
+const at = (ms) => new Date(current.getTime() + ms).toISOString();
+
+async function resetDatabase() {
+  const host = new URL(TEST_URL).hostname;
+  if (!['localhost', '127.0.0.1', '::1'].includes(host)) {
+    throw new Error('TEST_DATABASE_URL must point to a local, disposable database.');
+  }
+  const pg = (await import('pg')).default;
+  const client = new pg.Client({ connectionString: TEST_URL });
+  await client.connect();
+  const tables = ['audit_records', 'announcements', 'email_jobs', 'blocks', 'friendships', 'friend_requests',
+    'enrollment_answers', 'enrollments', 'registration_questions', 'event_revisions', 'events', 'organizer_assignments',
+    'organizer_applications', 'login_failures', 'verification_codes', 'sessions', 'users', 'organizations', 'images'];
+  await client.query(`DROP TABLE IF EXISTS ${tables.join(', ')} CASCADE`);
+  await client.end();
+}
+
+async function makeUser({ name = 'Student', email, admin = false } = {}) {
+  const id = randomUUID();
+  const address = email ?? `${name.toLowerCase().replace(/\s+/g, '.')}.${id.slice(0, 6)}@kaist.ac.kr`;
+  await mods.db.q(
+    `INSERT INTO users (id, email, password_hash, name, status, is_admin, default_visibility, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'ACTIVE', ?, 'PRIVATE', ?, ?)`,
+    [id, address, passwordHash, name, admin ? 1 : 0, current, current],
+  );
+  return { id, email: address, name };
+}
+
+async function sessionCookie(userId) {
+  const token = randomBytes(24).toString('base64url');
+  const hash = createHash('sha256').update(token).digest('hex');
+  await mods.db.q(
+    'INSERT INTO sessions (token_hash, user_id, created_at, last_seen_at, fresh_auth_at) VALUES (?, ?, ?, ?, ?)',
+    [hash, userId, current, current, current],
+  );
+  return `ke_sid=${token}`;
+}
+
+async function call(user, method, path, body, { cookie } = {}) {
+  const headers = { 'X-Requested-With': 'KAISTEvents' };
+  if (cookie) headers.Cookie = cookie;
+  else if (user) headers.Cookie = await sessionCookie(user.id);
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const res = await fetch(`${base}/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await res.text();
+  let json;
+  try { json = JSON.parse(text); } catch { json = text; }
+  return { status: res.status, body: json, headers: res.headers };
+}
+
+async function uploadImage(user) {
+  const form = new FormData();
+  form.append('file', new Blob([PNG], { type: 'image/png' }), 'banner.png');
+  const res = await fetch(`${base}/api/images`, {
+    method: 'POST',
+    headers: { 'X-Requested-With': 'KAISTEvents', Cookie: await sessionCookie(user.id) },
+    body: form,
+  });
+  assert.equal(res.status, 201);
+  return (await res.json()).id;
+}
+
+let admin;
+async function makeOrganizer(orgName = `Org ${randomUUID().slice(0, 8)}`) {
+  const organizer = await makeUser({ name: 'Organizer' });
+  const org = await call(admin, 'POST', '/admin/organizations', { name: orgName, type: 'CLUB', contactEmail: 'club@kaist.ac.kr' });
+  assert.equal(org.status, 201, JSON.stringify(org.body));
+  const app = await call(organizer, 'POST', '/organizer-applications', { organizationId: org.body.id, justification: 'I am the president.' });
+  assert.equal(app.status, 201);
+  const approved = await call(admin, 'POST', `/admin/applications/${app.body.id}/approve`, { reason: 'ok' });
+  assert.equal(approved.status, 200, JSON.stringify(approved.body));
+  return { organizer, org: org.body };
+}
+
+async function publishEvent(organizer, org, overrides = {}, questions = null) {
+  const imageId = await uploadImage(organizer);
+  const draft = await call(organizer, 'POST', '/organizer/events', {
+    organizationId: org.id,
+    title: 'Test Event',
+    description: 'Description',
+    category: 'ACADEMIC',
+    language: 'ENGLISH',
+    mode: 'IN_PERSON',
+    venue: 'E3-1 1501',
+    capacity: 1,
+    unlimited: false,
+    startAt: at(3 * DAY),
+    endAt: at(3 * DAY + 2 * HOUR),
+    registrationDeadline: at(2 * DAY),
+    contactEmail: 'club@kaist.ac.kr',
+    imageId,
+    imageAlt: 'Event banner',
+    ...overrides,
+  });
+  assert.equal(draft.status, 201, JSON.stringify(draft.body));
+  let revision = draft.body.revision;
+  if (questions) {
+    const q = await call(organizer, 'PUT', `/organizer/events/${draft.body.id}/questions`, { questions });
+    assert.equal(q.status, 200, JSON.stringify(q.body));
+  }
+  const published = await call(organizer, 'POST', `/organizer/events/${draft.body.id}/publish`, { revision });
+  assert.equal(published.status, 200, JSON.stringify(published.body));
+  return published.body;
+}
+
+const emailsFor = (email, kind) => (kind
+  ? mods.db.q('SELECT * FROM email_jobs WHERE recipient_email = ? AND kind = ? ORDER BY created_at, id', [email, kind])
+  : mods.db.q('SELECT * FROM email_jobs WHERE recipient_email = ? ORDER BY created_at, id', [email]));
+
+describe('KAIST Events API (PostgreSQL)', { skip }, () => {
+  before(async () => {
+    process.env.NODE_ENV = 'test';
+    process.env.DATABASE_URL = TEST_URL;
+    // Never send real email from tests: values set here win over backend/.env.
+    process.env.SMTP_URL = '';
+    process.env.SMTP_USER = '';
+    process.env.SMTP_PASSWORD = '';
+    await resetDatabase();
+    const pool = await import('../src/db/pool.js');
+    const clock = await import('../src/lib/clock.js');
+    const { createApp } = await import('../src/app.js');
+    const email = await import('../src/services/emailService.js');
+    const lifecycle = await import('../src/services/lifecycleService.js');
+    const passwords = await import('../src/lib/passwords.js');
+    clock.setClock(() => current);
+    await pool.migrate();
+    const sink = email.createSinkAdapter();
+    email.setEmailAdapter(sink); // belt and braces: always the in-memory sink, never SMTP
+    mods = { db: pool.db, pool, email, lifecycle, sink };
+    passwordHash = await passwords.hashPassword(PASSWORD);
+    const app = createApp();
+    server = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)); });
+    base = `http://127.0.0.1:${server.address().port}`;
+    admin = await makeUser({ name: 'Admin', admin: true });
+  });
+
+  after(async () => {
+    await new Promise((resolve) => server?.close(resolve));
+    await mods?.pool.closePool();
+  });
+
+  test('AT-01/02: signup domain rules, code verification, single account, reset revokes sessions', async () => {
+    const other = await call(null, 'POST', '/auth/signup/request-code', { name: 'Kim', email: 'kim@gmail.com' });
+    assert.equal(other.status, 400);
+    const sub = await call(null, 'POST', '/auth/signup/request-code', { name: 'Kim', email: 'kim@mail.kaist.ac.kr' });
+    assert.equal(sub.status, 400);
+
+    const email = ' New.Student@KAIST.ac.kr ';
+    const req = await call(null, 'POST', '/auth/signup/request-code', { name: 'New Student', email });
+    assert.equal(req.status, 200);
+    assert.equal(req.body.email, 'new.student@kaist.ac.kr');
+    const resend = await call(null, 'POST', '/auth/signup/request-code', { name: 'New Student', email });
+    assert.equal(resend.status, 429, 'resend within 60s is rejected');
+
+    await mods.email.processDueEmails();
+    const message = mods.sink.outbox.find((m) => m.to === 'new.student@kaist.ac.kr');
+    const code = /code is (\d{6})/.exec(message.text)[1];
+    const wrongCode = code === '000000' ? '111111' : '000000';
+
+    const bad = await call(null, 'POST', '/auth/signup/complete', { email, code: wrongCode, password: 'short', consent: true });
+    assert.equal(bad.status, 400);
+    const noUser = await mods.db.one('SELECT id FROM users WHERE email = ?', ['new.student@kaist.ac.kr']);
+    assert.equal(noUser, null, 'no account before valid verification');
+
+    const ok = await call(null, 'POST', '/auth/signup/complete', { email, code, password: 'a very long passphrase', consent: true });
+    assert.equal(ok.status, 201, JSON.stringify(ok.body));
+    assert.equal(ok.body.user.defaultVisibility, 'PRIVATE');
+    assert.equal(ok.body.user.isAdmin, false);
+    const reuse = await call(null, 'POST', '/auth/signup/complete', { email, code, password: 'a very long passphrase', consent: true });
+    assert.equal(reuse.status, 400, 'code cannot be reused');
+
+    // duplicate normalized email: still one account
+    advance(61_000);
+    const dup = await call(null, 'POST', '/auth/signup/request-code', { name: 'Again', email: 'NEW.student@kaist.ac.kr' });
+    assert.equal(dup.status, 200);
+    const count = await mods.db.one('SELECT COUNT(*) AS n FROM users WHERE email = ?', ['new.student@kaist.ac.kr']);
+    assert.equal(Number(count.n), 1);
+
+    // login, generic error, reset password invalidates the old session
+    const wrong = await call(null, 'POST', '/auth/login', { email, password: 'nope nope nope' });
+    assert.equal(wrong.status, 401);
+    const unknown = await call(null, 'POST', '/auth/login', { email: 'ghost@kaist.ac.kr', password: 'nope nope nope' });
+    assert.equal(unknown.status, 401);
+    assert.equal(unknown.body.message, wrong.body.message);
+    const login = await call(null, 'POST', '/auth/login', { email, password: 'a very long passphrase' });
+    assert.equal(login.status, 200);
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+    assert.match(login.headers.get('set-cookie'), /HttpOnly/i);
+    assert.equal((await call(null, 'GET', '/auth/me', undefined, { cookie })).status, 200);
+
+    advance(61_000);
+    await call(null, 'POST', '/auth/recovery/request-code', { email });
+    await mods.email.processDueEmails();
+    const reset = [...mods.sink.outbox].reverse().find((m) => m.to === 'new.student@kaist.ac.kr' && /reset/.test(m.subject));
+    const resetCode = /code is (\d{6})/.exec(reset.text)[1];
+    const done = await call(null, 'POST', '/auth/recovery/reset', { email, code: resetCode, password: 'another long passphrase' });
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.equal((await call(null, 'GET', '/auth/me', undefined, { cookie })).status, 401, 'old session rejected after reset');
+
+    // CSRF header is required for state-changing requests
+    const noHeader = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(noHeader.status, 403);
+  });
+
+  test('AUTH-05/10: code attempt limit and login cooldown', async () => {
+    advance(10 * 60_000);
+    const email = 'attempts@kaist.ac.kr';
+    await call(null, 'POST', '/auth/signup/request-code', { name: 'Att', email });
+    for (let i = 0; i < 5; i += 1) {
+      const r = await call(null, 'POST', '/auth/signup/verify-code', { email, code: 'xxxxxx' });
+      assert.equal(r.status, 400);
+    }
+    await mods.email.processDueEmails();
+    const real = mods.sink.outbox.find((m) => m.to === email);
+    const code = /code is (\d{6})/.exec(real.text)[1];
+    const afterLock = await call(null, 'POST', '/auth/signup/verify-code', { email, code });
+    assert.equal(afterLock.status, 400, 'invalidated after five wrong attempts');
+
+    const user = await makeUser({ name: 'Cool' });
+    for (let i = 0; i < 5; i += 1) await call(null, 'POST', '/auth/login', { email: user.email, password: 'wrong password!' });
+    const blocked = await call(null, 'POST', '/auth/login', { email: user.email, password: PASSWORD });
+    assert.equal(blocked.status, 429);
+    advance(16 * 60_000);
+    const okAgain = await call(null, 'POST', '/auth/login', { email: user.email, password: PASSWORD });
+    assert.equal(okAgain.status, 200);
+  });
+
+  test('AT-03: concurrent approvals for one vacant organization assign exactly one organizer', async () => {
+    const org = await call(admin, 'POST', '/admin/organizations', { name: 'Race Club', type: 'CLUB', contactEmail: 'race@kaist.ac.kr' });
+    const dupName = await call(admin, 'POST', '/admin/organizations', { name: 'race club', type: 'CLUB', contactEmail: 'race@kaist.ac.kr' });
+    assert.equal(dupName.status, 400, 'case-insensitive unique name');
+    const a = await makeUser({ name: 'Applicant A' });
+    const b = await makeUser({ name: 'Applicant B' });
+    const appA = await call(a, 'POST', '/organizer-applications', { organizationId: org.body.id, justification: 'A' });
+    const appB = await call(b, 'POST', '/organizer-applications', { organizationId: org.body.id, justification: 'B' });
+    const results = await Promise.all([
+      call(admin, 'POST', `/admin/applications/${appA.body.id}/approve`, {}),
+      call(admin, 'POST', `/admin/applications/${appB.body.id}/approve`, {}),
+    ]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+    const held = await mods.db.one(`SELECT COUNT(*) AS n FROM organizer_assignments WHERE organization_id = ? AND status <> 'REVOKED'`, [org.body.id]);
+    assert.equal(Number(held.n), 1);
+  });
+
+  test('AT-04/05/19: organizer scope, publication validation, assignment suspension', async () => {
+    const { organizer, org } = await makeOrganizer();
+    const { organizer: other } = await makeOrganizer();
+    const draft = await call(organizer, 'POST', '/organizer/events', { organizationId: org.id, title: 'Only a title' });
+    assert.equal(draft.status, 201);
+    const incomplete = await call(organizer, 'POST', `/organizer/events/${draft.body.id}/publish`, { revision: draft.body.revision });
+    assert.equal(incomplete.status, 400);
+    assert.ok(incomplete.body.fieldErrors.description && incomplete.body.fieldErrors.imageId);
+
+    const online = await call(organizer, 'PATCH', `/organizer/events/${draft.body.id}`, {
+      revision: draft.body.revision, mode: 'ONLINE', startAt: at(DAY), endAt: at(DAY - HOUR),
+    });
+    assert.equal(online.status, 200);
+    const pub2 = await call(organizer, 'POST', `/organizer/events/${draft.body.id}/publish`, { revision: online.body.revision });
+    assert.equal(pub2.status, 400);
+    assert.ok(pub2.body.fieldErrors.meetingUrl, 'online event without URL rejected');
+    assert.ok(pub2.body.fieldErrors.endAt, 'end before start rejected');
+
+    const stale = await call(organizer, 'PATCH', `/organizer/events/${draft.body.id}`, { revision: draft.body.revision, title: 'x' });
+    assert.equal(stale.status, 409, 'stale revision rejected');
+
+    const event = await publishEvent(organizer, org, { title: 'Scoped event' });
+    const feed = await call(organizer, 'GET', '/events?q=scoped');
+    assert.equal(feed.body.items.length, 1);
+    const draftsHidden = await call(organizer, 'GET', '/events?q=only a title');
+    assert.equal(draftsHidden.body.items.length, 0, 'drafts are not discoverable');
+
+    // AT-04: other organizer guessing the id
+    assert.equal((await call(other, 'GET', `/organizer/events/${event.id}`)).status, 404);
+    assert.equal((await call(other, 'GET', `/organizer/events/${event.id}/participants`)).status, 404);
+    assert.equal((await call(other, 'PATCH', `/organizer/events/${event.id}`, { revision: event.revision, title: 'hack' })).status, 404);
+
+    // AT-19: suspend the assignment
+    const assignment = await mods.db.one('SELECT id FROM organizer_assignments WHERE user_id = ?', [organizer.id]);
+    const sus = await call(admin, 'POST', `/admin/assignments/${assignment.id}/suspend`, { reason: 'Investigation' });
+    assert.equal(sus.status, 200);
+    assert.equal((await call(organizer, 'GET', `/organizer/events/${event.id}/participants`)).status, 403);
+    assert.equal((await call(organizer, 'GET', '/events')).status, 200, 'student access persists');
+    const restore = await call(admin, 'POST', `/admin/assignments/${assignment.id}/restore`, { reason: 'Cleared' });
+    assert.equal(restore.status, 200);
+    assert.equal((await call(organizer, 'GET', `/organizer/events/${event.id}/participants`)).status, 200);
+  });
+
+  test('AT-06/07: 50 concurrent submissions for the last seat; repeat submission is idempotent', async () => {
+    const { organizer, org } = await makeOrganizer();
+    const event = await publishEvent(organizer, org, { capacity: 1, title: 'Race for a seat' });
+    const users = [];
+    for (let i = 0; i < 50; i += 1) users.push(await makeUser({ name: `Racer ${i}` }));
+    const results = await Promise.all(users.map((u) => call(u, 'POST', `/events/${event.id}/registrations`, {})));
+    const statuses = results.map((r) => r.body.enrollment?.status);
+    assert.ok(results.every((r) => r.status === 201), JSON.stringify(results.find((r) => r.status !== 201)?.body));
+    assert.equal(statuses.filter((s) => s === 'REGISTERED').length, 1);
+    assert.equal(statuses.filter((s) => s === 'WAITLISTED').length, 49);
+
+    const again = await call(users[3], 'POST', `/events/${event.id}/registrations`, {});
+    assert.equal(again.status, 200);
+    assert.equal(again.body.created, false);
+    const rows = await mods.db.one('SELECT COUNT(*) AS n FROM enrollments WHERE event_id = ? AND user_id = ?', [event.id, users[3].id]);
+    assert.equal(Number(rows.n), 1);
+    const jobs = await mods.db.one(`SELECT COUNT(*) AS n FROM email_jobs WHERE recipient_email = ? AND event_id = ?`, [users[3].email, event.id]);
+    assert.equal(Number(jobs.n), 1, 'no duplicate email job');
+  });
+
+  test('AT-08/09/10: midnight cutoff, promotion after deadline, none after start or cancellation', async () => {
+    setNow('2027-04-01T03:00:00.000Z');
+    const { organizer, org } = await makeOrganizer();
+    // event starts 2027-04-05 10:00 KST (01:00Z); cutoff 2027-04-05 00:00 KST = 2027-04-04T15:00Z
+    const event = await publishEvent(organizer, org, {
+      capacity: 1,
+      startAt: '2027-04-05T01:00:00.000Z',
+      endAt: '2027-04-05T03:00:00.000Z',
+      registrationDeadline: '2027-04-03T00:00:00.000Z',
+    });
+    const [s1, s2, s3] = [await makeUser({ name: 'S1' }), await makeUser({ name: 'S2' }), await makeUser({ name: 'S3' })];
+    const r1 = await call(s1, 'POST', `/events/${event.id}/registrations`, { visibility: 'PUBLIC' });
+    advance(5); // distinct enqueue timestamps (the controlled clock is otherwise frozen)
+    const r2 = await call(s2, 'POST', `/events/${event.id}/registrations`, {});
+    advance(5);
+    const r3 = await call(s3, 'POST', `/events/${event.id}/registrations`, {});
+    assert.equal(r1.body.enrollment.status, 'REGISTERED');
+    assert.equal(r2.body.enrollment.waitlistPosition, 1);
+    assert.equal(r3.body.enrollment.waitlistPosition, 2);
+
+    // AT-09: after the signup deadline but before the cutoff, cancellation promotes the earliest
+    setNow('2027-04-04T14:59:59.000Z'); // 23:59:59 KST the previous day
+    const late = await call(await makeUser({ name: 'Late' }), 'POST', `/events/${event.id}/registrations`, {});
+    assert.equal(late.status, 409, 'new registration closed after deadline');
+    const c1 = await call(s1, 'POST', `/enrollments/${r1.body.enrollment.id}/cancel`);
+    assert.equal(c1.status, 200, JSON.stringify(c1.body));
+    assert.equal(c1.body.promoted, 1);
+    const s2row = await mods.db.one('SELECT status FROM enrollments WHERE id = ?', [r2.body.enrollment.id]);
+    assert.equal(s2row.status, 'REGISTERED');
+    assert.equal((await emailsFor(s2.email, 'PROMOTION')).length, 1);
+
+    // AT-08: exactly at 00:00:00 KST on the event date, cancellation is rejected
+    setNow('2027-04-04T15:00:00.000Z');
+    const c2 = await call(s2, 'POST', `/enrollments/${r2.body.enrollment.id}/cancel`);
+    assert.equal(c2.status, 409);
+    assert.equal(c2.body.code, 'CUTOFF_PASSED');
+    const c3 = await call(s3, 'POST', `/enrollments/${r3.body.enrollment.id}/cancel`);
+    assert.equal(c3.status, 409, 'waitlisted cancellation also rejected at cutoff');
+
+    // AT-10: capacity increase at/after start does not promote
+    setNow('2027-04-05T01:00:00.000Z');
+    const fresh = await call(organizer, 'GET', `/organizer/events/${event.id}`);
+    const edit = await call(organizer, 'PATCH', `/organizer/events/${event.id}`, { revision: fresh.body.revision, capacity: 5 });
+    assert.equal(edit.status, 409, 'edits rejected after start');
+    const s3row = await mods.db.one('SELECT status FROM enrollments WHERE id = ?', [r3.body.enrollment.id]);
+    assert.equal(s3row.status, 'WAITLISTED');
+
+    // completion keeps "Not promoted from waitlist" history
+    setNow('2027-04-05T04:00:00.000Z');
+    await mods.lifecycle.runLifecycle();
+    const past = await call(s3, 'GET', '/my-events?tab=past');
+    assert.equal(past.body.items.length, 1);
+    assert.equal(past.body.items[0].status, 'WAITLISTED');
+    const feed = await call(s3, 'GET', '/events');
+    assert.ok(!feed.body.items.some((e) => e.id === event.id), 'completed events leave discovery');
+  });
+
+  test('AT-10b: event cancellation stops promotion and notifies everyone', async () => {
+    setNow('2027-05-01T03:00:00.000Z');
+    const { organizer, org } = await makeOrganizer();
+    const event = await publishEvent(organizer, org, { capacity: 1 });
+    const a = await makeUser({ name: 'A' });
+    const b = await makeUser({ name: 'B' });
+    await call(a, 'POST', `/events/${event.id}/registrations`, {});
+    await call(b, 'POST', `/events/${event.id}/registrations`, {});
+    const cancel = await call(organizer, 'POST', `/organizer/events/${event.id}/cancel`, { reason: 'Weather', confirm: true });
+    assert.equal(cancel.status, 200, JSON.stringify(cancel.body));
+    const rows = await mods.db.q('SELECT status FROM enrollments WHERE event_id = ?', [event.id]);
+    assert.ok(rows.every((r) => r.status === 'EVENT_CANCELLED'));
+    assert.equal((await emailsFor(b.email, 'EVENT_CANCELLATION')).length, 1);
+    const pending = await mods.db.one(`SELECT COUNT(*) AS n FROM email_jobs WHERE event_id = ? AND kind = 'REMINDER' AND status = 'PENDING'`, [event.id]);
+    assert.equal(Number(pending.n), 0, 'reminders suppressed');
+    const history = await call(a, 'GET', '/my-events?tab=cancelled');
+    assert.equal(history.body.items[0].cancellation.eventReason, 'Weather');
+  });
+
+  test('AT-11: suspended first queued user is skipped and keeps order when restored', async () => {
+    setNow('2027-06-01T03:00:00.000Z');
+    const { organizer, org } = await makeOrganizer();
+    const event = await publishEvent(organizer, org, { capacity: 1 });
+    const [holder, first, second] = [await makeUser({ name: 'Holder' }), await makeUser({ name: 'First' }), await makeUser({ name: 'Second' })];
+    const h = await call(holder, 'POST', `/events/${event.id}/registrations`, {});
+    const f = await call(first, 'POST', `/events/${event.id}/registrations`, {});
+    advance(1000);
+    const s = await call(second, 'POST', `/events/${event.id}/registrations`, {});
+    const sus = await call(admin, 'POST', `/admin/users/${first.id}/suspend`, { reason: 'test', confirm: true });
+    assert.equal(sus.status, 200, JSON.stringify(sus.body));
+    await call(holder, 'POST', `/enrollments/${h.body.enrollment.id}/cancel`);
+    assert.equal((await mods.db.one('SELECT status FROM enrollments WHERE id = ?', [s.body.enrollment.id])).status, 'REGISTERED');
+    assert.equal((await mods.db.one('SELECT status FROM enrollments WHERE id = ?', [f.body.enrollment.id])).status, 'WAITLISTED');
+    const restore = await call(admin, 'POST', `/admin/users/${first.id}/restore`, { reason: 'ok', confirm: true });
+    assert.equal(restore.status, 200);
+    const pos = await call(first, 'GET', `/my-events/${f.body.enrollment.id}`);
+    assert.equal(pos.body.waitlistPosition, 1);
+    assert.equal((await call(admin, 'POST', `/admin/users/${admin.id}/suspend`, { reason: 'x', confirm: true })).status, 403, 'no self suspension');
+  });
+
+  test('AT-12: capacity increase allocates waitlist first; Unlimited drains it', async () => {
+    setNow('2027-07-01T03:00:00.000Z');
+    const { organizer, org } = await makeOrganizer();
+    const event = await publishEvent(organizer, org, { capacity: 1 });
+    const users = [];
+    for (let i = 0; i < 4; i += 1) {
+      users.push(await makeUser({ name: `Cap ${i}` }));
+      await call(users[i], 'POST', `/events/${event.id}/registrations`, {});
+      advance(10);
+    }
+    let view = await call(organizer, 'GET', `/organizer/events/${event.id}`);
+    const tooLow = await call(organizer, 'PATCH', `/organizer/events/${event.id}`, { revision: view.body.revision, capacity: 0 });
+    assert.equal(tooLow.status, 400);
+    const up = await call(organizer, 'PATCH', `/organizer/events/${event.id}`, { revision: view.body.revision, capacity: 2 });
+    assert.equal(up.status, 200, JSON.stringify(up.body));
+    assert.equal(up.body.registeredCount, 2);
+    const unlimited = await call(organizer, 'PATCH', `/organizer/events/${event.id}`, { revision: up.body.revision, unlimited: true });
+    assert.equal(unlimited.body.registeredCount, 4);
+    assert.equal(unlimited.body.waitlistedCount, 0);
+  });
+
+  test('AT-13: overlap warning requires acknowledgement; touching intervals do not overlap', async () => {
+    setNow('2027-08-01T03:00:00.000Z');
+    const { organizer, org } = await makeOrganizer();
+    const base1 = await publishEvent(organizer, org, { capacity: 10, startAt: at(3 * DAY), endAt: at(3 * DAY + 2 * HOUR) });
+    const overlap = await publishEvent(organizer, org, { capacity: 10, startAt: at(3 * DAY + HOUR), endAt: at(3 * DAY + 3 * HOUR) });
+    const touching = await publishEvent(organizer, org, { capacity: 10, startAt: at(3 * DAY + 2 * HOUR), endAt: at(3 * DAY + 4 * HOUR) });
+    const u = await makeUser({ name: 'Busy' });
+    await call(u, 'POST', `/events/${base1.id}/registrations`, {});
+    const warn = await call(u, 'POST', `/events/${overlap.id}/registrations`, {});
+    assert.equal(warn.status, 409);
+    assert.equal(warn.body.code, 'CONFLICT_ACK_REQUIRED');
+    assert.equal(warn.body.conflicts[0].eventId, base1.id);
+    const ack = await call(u, 'POST', `/events/${overlap.id}/registrations`, { acknowledgeConflicts: true });
+    assert.equal(ack.status, 201);
+    const v = await makeUser({ name: 'Edge' });
+    await call(v, 'POST', `/events/${base1.id}/registrations`, {});
+    const edge = await call(v, 'POST', `/events/${touching.id}/registrations`, {});
+    assert.equal(edge.status, 201, 'touching endpoints do not warn');
+  });
+
+  test('AT-14: friend, nonfriend and blocked viewers of Private/Public enrollments', async () => {
+    setNow('2027-09-01T03:00:00.000Z');
+    const { organizer, org } = await makeOrganizer();
+    const event = await publishEvent(organizer, org, { capacity: 10 });
+    const owner = await makeUser({ name: 'Owner' });
+    const friend = await makeUser({ name: 'Friend' });
+    const stranger = await makeUser({ name: 'Stranger' });
+    const req = await call(owner, 'POST', '/friend-requests', { userId: friend.id });
+    assert.equal(req.body.status, 'SENT');
+    const reciprocal = await call(friend, 'POST', '/friend-requests', { userId: owner.id });
+    assert.equal(reciprocal.body.status, 'RECIPROCAL_PENDING');
+    assert.equal((await call(owner, 'POST', `/friend-requests/${req.body.request.id}/accept`)).status, 404, 'only recipient accepts');
+    assert.equal((await call(friend, 'POST', `/friend-requests/${req.body.request.id}/accept`)).status, 200);
+
+    const reg = await call(owner, 'POST', `/events/${event.id}/registrations`, { visibility: 'PRIVATE' });
+    let seen = await call(friend, 'GET', `/events/${event.id}`);
+    assert.equal(seen.body.friendsAttending.length, 0, 'private never appears');
+    assert.equal(seen.body.registeredCount, 1, 'totals include private seats');
+    await call(owner, 'PATCH', `/my-events/${reg.body.enrollment.id}/visibility`, { visibility: 'PUBLIC' });
+    seen = await call(friend, 'GET', `/events/${event.id}`);
+    assert.equal(seen.body.friendsAttending[0].id, owner.id);
+    assert.equal((await call(stranger, 'GET', `/events/${event.id}`)).body.friendsAttending.length, 0);
+    assert.equal((await call(friend, 'GET', `/users/${owner.id}`)).body.publicUpcomingRegistrations.length, 1);
+    assert.equal((await call(stranger, 'GET', `/users/${owner.id}`)).body.publicUpcomingRegistrations.length, 0);
+    assert.equal((await call(friend, 'GET', '/friends/activity')).body.items.length, 1);
+
+    // block removes friendship and all mutual visibility; unblock does not restore it
+    assert.equal((await call(owner, 'POST', '/blocks', { userId: friend.id })).status, 200);
+    assert.equal((await call(friend, 'GET', `/users/${owner.id}`)).status, 404);
+    assert.equal((await call(owner, 'GET', `/users/${friend.id}`)).status, 404);
+    assert.equal((await call(friend, 'GET', `/events/${event.id}`)).body.friendsAttending.length, 0);
+    const search = await call(friend, 'GET', `/users/search?q=owner`);
+    assert.ok(!search.body.items.some((x) => x.id === owner.id), 'blocked pair hidden from search');
+    assert.equal((await call(friend, 'POST', '/friend-requests', { userId: owner.id })).status, 404);
+    await call(owner, 'DELETE', `/blocks/${friend.id}`);
+    assert.equal((await call(friend, 'GET', `/users/${owner.id}`)).body.relationship, 'NONE');
+  });
+
+  test('AT-15: form validation and schema lock after first waitlist entry', async () => {
+    setNow('2027-10-01T03:00:00.000Z');
+    const { organizer, org } = await makeOrganizer();
+    const event = await publishEvent(organizer, org, { capacity: 1 }, [
+      { label: 'T-shirt size', type: 'SINGLE_CHOICE', required: true, options: ['S', 'M', 'L'] },
+      { label: 'Comment', type: 'SHORT_TEXT', required: false },
+    ]);
+    const [q1, q2] = event.questions;
+    const u = await makeUser({ name: 'Former' });
+    const missing = await call(u, 'POST', `/events/${event.id}/registrations`, { answers: { [q2.id]: 'hi' } });
+    assert.equal(missing.status, 400);
+    assert.ok(missing.body.fieldErrors[`answers.${q1.id}`]);
+    const invalid = await call(u, 'POST', `/events/${event.id}/registrations`, { answers: { [q1.id]: 'XL' } });
+    assert.equal(invalid.status, 400);
+    assert.equal(Number((await mods.db.one('SELECT COUNT(*) AS n FROM enrollments WHERE event_id = ?', [event.id])).n), 0);
+    const ok = await call(u, 'POST', `/events/${event.id}/registrations`, { answers: { [q1.id]: 'M' } });
+    assert.equal(ok.status, 201);
+    const lock = await call(organizer, 'PUT', `/organizer/events/${event.id}/questions`, { questions: [] });
+    assert.equal(lock.status, 409);
+    const parts = await call(organizer, 'GET', `/organizer/events/${event.id}/participants?status=REGISTERED`);
+    assert.equal(parts.body.items[0].answers[0].value, 'M');
+    assert.equal((await call(await makeUser({ name: 'Nosy' }), 'GET', `/organizer/events/${event.id}/participants`)).status, 404);
+  });
+
+  test('AT-16: time change emails participants and recalculates reminders', async () => {
+    setNow('2027-11-01T03:00:00.000Z');
+    const { organizer, org } = await makeOrganizer();
+    const event = await publishEvent(organizer, org, { capacity: 5 });
+    const u = await makeUser({ name: 'Reminded' });
+    const reg = await call(u, 'POST', `/events/${event.id}/registrations`, {});
+    const before = await mods.db.q(`SELECT * FROM email_jobs WHERE enrollment_id = ? AND kind = 'REMINDER'`, [reg.body.enrollment.id]);
+    assert.equal(before.length, 2);
+    const view = await call(organizer, 'GET', `/organizer/events/${event.id}`);
+    const edit = await call(organizer, 'PATCH', `/organizer/events/${event.id}`, {
+      revision: view.body.revision, startAt: at(4 * DAY), endAt: at(4 * DAY + HOUR), venue: 'New hall',
+    });
+    assert.equal(edit.status, 200, JSON.stringify(edit.body));
+    const change = await emailsFor(u.email, 'EVENT_CHANGE');
+    assert.equal(change.length, 1);
+    assert.match(change[0].text_body, /Venue: E3-1 1501 → New hall/);
+    const reminders = await mods.db.q(`SELECT status, schedule_revision FROM email_jobs WHERE enrollment_id = ? AND kind = 'REMINDER'`, [reg.body.enrollment.id]);
+    assert.equal(reminders.filter((r) => r.status === 'SUPPRESSED').length, 2);
+    assert.equal(reminders.filter((r) => r.status === 'PENDING' && Number(r.schedule_revision) === 2).length, 2);
+  });
+
+  test('AT-17: provider failure is retried on the same job; enrollment survives', async () => {
+    setNow('2027-12-01T03:00:00.000Z');
+    await mods.email.processDueEmails(1000); // drain
+    const { organizer, org } = await makeOrganizer();
+    const event = await publishEvent(organizer, org, { capacity: 5 });
+    const u = await makeUser({ name: 'Mailfail' });
+    await call(u, 'POST', `/events/${event.id}/registrations`, {});
+    mods.sink.failNext = 100;
+    await mods.email.processDueEmails(1000);
+    let job = (await emailsFor(u.email, 'REGISTRATION'))[0];
+    assert.equal(job.status, 'PENDING');
+    assert.equal(Number(job.attempts), 1);
+    for (const minutes of [1, 4, 10]) { advance(minutes * 60_000 + 1000); await mods.email.processDueEmails(1000); }
+    job = (await emailsFor(u.email, 'REGISTRATION'))[0];
+    assert.equal(job.status, 'FAILED');
+    mods.sink.failNext = 0;
+    const retry = await call(admin, 'POST', `/admin/email-jobs/${job.id}/retry`);
+    assert.equal(retry.status, 200);
+    await mods.email.processDueEmails(1000);
+    const final = await emailsFor(u.email, 'REGISTRATION');
+    assert.equal(final.length, 1);
+    assert.equal(final[0].status, 'SENT');
+    assert.equal(Number((await mods.db.one('SELECT COUNT(*) AS n FROM enrollments WHERE user_id = ?', [u.id])).n), 1);
+  });
+
+  test('AT-18: completed then Admin-deleted event keeps owner history as a tombstone', async () => {
+    setNow('2028-01-01T03:00:00.000Z');
+    const { organizer, org } = await makeOrganizer();
+    const event = await publishEvent(organizer, org, { capacity: 5, title: 'To be deleted' });
+    const u = await makeUser({ name: 'Historian' });
+    const reg = await call(u, 'POST', `/events/${event.id}/registrations`, { visibility: 'PRIVATE' });
+    advance(4 * DAY);
+    await mods.lifecycle.runLifecycle();
+    const del = await call(admin, 'POST', `/admin/events/${event.id}/delete`, { reason: 'Cleanup', confirm: true });
+    assert.equal(del.status, 200, JSON.stringify(del.body));
+    assert.equal((await mods.db.one('SELECT status FROM enrollments WHERE id = ?', [reg.body.enrollment.id])).status, 'REGISTERED', 'final outcome preserved');
+    const past = await call(u, 'GET', '/my-events?tab=past');
+    assert.equal(past.body.items[0].event.deleted, true);
+    const tomb = await call(u, 'GET', `/events/${event.id}`);
+    assert.equal(tomb.body.deleted, true);
+    assert.equal(tomb.body.title, 'To be deleted');
+    assert.equal((await call(await makeUser({ name: 'Outsider' }), 'GET', `/events/${event.id}`)).status, 404);
+    const auditRows = await call(admin, 'GET', `/admin/audit?action=EVENT_DELETE&target=${event.id}`);
+    assert.equal(auditRows.body.items.length, 1);
+  });
+
+  test('Account deletion anonymizes, releases seats to the waitlist and frees the email', async () => {
+    setNow('2028-02-01T03:00:00.000Z');
+    const { organizer, org } = await makeOrganizer();
+    const event = await publishEvent(organizer, org, { capacity: 1 }, [{ label: 'Note', type: 'SHORT_TEXT', required: false }]);
+    const leaving = await makeUser({ name: 'Leaving Student' });
+    const waiting = await makeUser({ name: 'Waiting Student' });
+    const friend = await makeUser({ name: 'Their Friend' });
+    const fr = await call(leaving, 'POST', '/friend-requests', { userId: friend.id });
+    await call(friend, 'POST', `/friend-requests/${fr.body.request.id}/accept`);
+    const reg = await call(leaving, 'POST', `/events/${event.id}/registrations`, { answers: { [event.questions[0].id]: 'secret note' } });
+    advance(5);
+    const wait = await call(waiting, 'POST', `/events/${event.id}/registrations`, {});
+    assert.equal(wait.body.enrollment.status, 'WAITLISTED');
+
+    assert.equal((await call(leaving, 'DELETE', '/auth/me', { password: 'wrong password!!', confirm: true })).status, 400);
+    const del = await call(leaving, 'DELETE', '/auth/me', { password: PASSWORD, confirm: true });
+    assert.equal(del.status, 200, JSON.stringify(del.body));
+    assert.equal(del.body.cancelledEnrollments, 1);
+
+    const row = await mods.db.one('SELECT * FROM users WHERE id = ?', [leaving.id]);
+    assert.equal(row.status, 'DELETED');
+    assert.equal(row.name, 'Deleted user');
+    assert.notEqual(row.email, leaving.email);
+    assert.equal((await mods.db.one('SELECT status FROM enrollments WHERE id = ?', [reg.body.enrollment.id])).status, 'STUDENT_CANCELLED');
+    assert.equal((await mods.db.one('SELECT status FROM enrollments WHERE id = ?', [wait.body.enrollment.id])).status, 'REGISTERED', 'seat promoted');
+    assert.equal(Number((await mods.db.one('SELECT COUNT(*) AS n FROM enrollment_answers WHERE enrollment_id = ?', [reg.body.enrollment.id])).n), 0);
+    assert.equal((await call(friend, 'GET', '/friends')).body.items.length, 0);
+    assert.equal((await call(friend, 'GET', `/users/${leaving.id}`)).status, 404);
+    assert.equal((await call(null, 'POST', '/auth/login', { email: leaving.email, password: PASSWORD })).status, 401);
+    assert.equal((await emailsFor(leaving.email, 'ACCOUNT_DELETED')).length, 1);
+
+    // the same email can sign up again
+    advance(2 * 60_000);
+    const again = await call(null, 'POST', '/auth/signup/request-code', { name: 'Back Again', email: leaving.email });
+    assert.equal(again.status, 200);
+    await mods.email.processDueEmails(1000);
+    const mail = [...mods.sink.outbox].reverse().find((m) => m.to === leaving.email && /signup code/.test(m.subject));
+    assert.ok(mail, 'a real code is sent to the freed email');
+
+    // the last active Admin cannot delete itself
+    const admins = Number((await mods.db.one(`SELECT COUNT(*) AS n FROM users WHERE is_admin = 1 AND status = 'ACTIVE'`)).n);
+    if (admins === 1) assert.equal((await call(admin, 'DELETE', '/auth/me', { password: PASSWORD, confirm: true })).status, 403);
+  });
+
+  test('AT-20: announcement preview, confirm and idempotent retry', async () => {
+    const preview = await call(admin, 'POST', '/admin/announcements/preview', { subject: 'Hello', body: 'World' });
+    assert.equal(preview.status, 200);
+    const key = randomUUID();
+    const first = await call(admin, 'POST', '/admin/announcements', { subject: 'Hello', body: 'World', confirm: true, requestKey: key });
+    const second = await call(admin, 'POST', '/admin/announcements', { subject: 'Hello', body: 'World', confirm: true, requestKey: key });
+    assert.equal(first.status, 200);
+    assert.equal(second.body.duplicate, true);
+    const jobs = await mods.db.one(`SELECT COUNT(*) AS n FROM email_jobs WHERE trigger_id = ?`, [`announcement:${first.body.id}`]);
+    assert.equal(Number(jobs.n), first.body.recipientCount);
+    assert.equal(first.body.recipientCount, preview.body.recipientCount);
+    const student = await makeUser({ name: 'NotAdmin' });
+    assert.equal((await call(student, 'GET', '/admin/users')).status, 403);
+  });
+});

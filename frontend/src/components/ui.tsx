@@ -1,0 +1,179 @@
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { ApiError, errorMessage } from '../api/client';
+import { authApi } from '../api/endpoints';
+
+/* ------------------------------------------------------------ form fields */
+
+interface FieldProps {
+  label: string;
+  error?: string;
+  hint?: ReactNode;
+  required?: boolean;
+  children: (props: { id: string; 'aria-invalid': boolean; 'aria-describedby'?: string }) => ReactNode;
+}
+
+/** Labelled control with field-specific error beside it (REQ-UI-02, REQ-UI-04). */
+export function Field({ label, error, hint, required, children }: FieldProps) {
+  const id = useId();
+  const describedBy = [hint ? `${id}-hint` : '', error ? `${id}-error` : ''].filter(Boolean).join(' ') || undefined;
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}{required && <span aria-hidden="true"> *</span>}{required && <span className="sr-only"> (required)</span>}</label>
+      {hint && <p id={`${id}-hint`} className="muted small hint">{hint}</p>}
+      {children({ id, 'aria-invalid': Boolean(error), 'aria-describedby': describedBy })}
+      {error && <p id={`${id}-error`} className="error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
+export function ErrorBanner({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+  if (!error) return null;
+  return (
+    <div className="error-panel" role="alert">
+      <p>{errorMessage(error)}</p>
+      {onRetry && <button className="btn ghost" type="button" onClick={onRetry}>Retry</button>}
+    </div>
+  );
+}
+
+export function Loading({ label = 'Loading…' }: { label?: string }) {
+  return <p className="muted" role="status">{label}</p>;
+}
+
+export function Pagination({ page, totalPages, total, onPage, label }: { page: number; totalPages: number; total: number; onPage: (page: number) => void; label: string }) {
+  if (totalPages <= 1) return <p className="muted small">{total} result{total === 1 ? '' : 's'}</p>;
+  return (
+    <nav className="pagination" aria-label={label}>
+      <button className="btn ghost" type="button" disabled={page <= 1} onClick={() => onPage(page - 1)}>Previous</button>
+      <span>Page {page} of {totalPages} · {total} results</span>
+      <button className="btn ghost" type="button" disabled={page >= totalPages} onClick={() => onPage(page + 1)}>Next</button>
+    </nav>
+  );
+}
+
+export function Badge({ children, tone = 'info' }: { children: ReactNode; tone?: 'info' | 'ok' | 'warn' | 'bad' | 'muted' }) {
+  return <span className={`status-badge tone-${tone}`}>{children}</span>;
+}
+
+export function Avatar({ url, name, size = 40 }: { url: string | null; name: string; size?: number }) {
+  if (url) return <img className="avatar" src={url} alt={`Profile picture of ${name}`} width={size} height={size} />;
+  // fallback when no profile image exists (REQ-UI-09)
+  return <span className="avatar avatar-fallback" style={{ width: size, height: size }} role="img" aria-label={`${name} (no profile picture)`}>{name.slice(0, 1).toUpperCase()}</span>;
+}
+
+/* ------------------------------------------------------------ dialogs */
+
+interface ConfirmProps {
+  open: boolean;
+  title: string;
+  children: ReactNode;
+  confirmLabel: string;
+  danger?: boolean;
+  busy?: boolean;
+  error?: unknown;
+  confirmDisabled?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+/** Modal confirmation showing target and consequence (REQ-SAFE-01). Uses native <dialog> for focus handling. */
+export function ConfirmDialog({ open, title, children, confirmLabel, danger, busy, error, confirmDisabled, onConfirm, onCancel }: ConfirmProps) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+  return (
+    <dialog ref={ref} className="dialog" aria-labelledby={titleId} onCancel={(e) => { e.preventDefault(); if (!busy) onCancel(); }}>
+      <h2 id={titleId}>{title}</h2>
+      <div className="dialog-body">{children}</div>
+      {Boolean(error) && <p className="error" role="alert">{errorMessage(error)}</p>}
+      <div className="dialog-actions">
+        <button className="btn ghost" type="button" onClick={onCancel} disabled={busy}>Go back</button>
+        <button className={`btn ${danger ? 'danger' : 'primary'}`} type="button" onClick={onConfirm} disabled={busy || confirmDisabled}>
+          {busy ? 'Working…' : confirmLabel}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+/**
+ * Runs a sensitive Admin action; if the server answers REAUTH_REQUIRED, asks for the
+ * password (REQ-SEC-13) and retries once.
+ */
+export function useReauth() {
+  const [pending, setPending] = useState<null | { resolve: (ok: boolean) => void }>(null);
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function run<T>(action: () => Promise<T>): Promise<T> {
+    try {
+      return await action();
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.code !== 'REAUTH_REQUIRED') throw err;
+      const ok = await new Promise<boolean>((resolve) => setPending({ resolve }));
+      if (!ok) throw new Error('Password confirmation was cancelled.');
+      return action();
+    }
+  }
+
+  const dialog = (
+    <ConfirmDialog
+      open={Boolean(pending)}
+      title="Confirm your password"
+      confirmLabel="Confirm"
+      busy={busy}
+      error={error}
+      confirmDisabled={!password}
+      onCancel={() => { pending?.resolve(false); setPending(null); setPassword(''); setError(null); }}
+      onConfirm={async () => {
+        setBusy(true);
+        setError(null);
+        try {
+          await authApi.reauth(password);
+          pending?.resolve(true);
+          setPending(null);
+          setPassword('');
+        } catch (err) {
+          setError(err);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <p>This action requires recent confirmation of your password (valid for 10 minutes).</p>
+      <Field label="Password">
+        {(p) => <input {...p} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />}
+      </Field>
+    </ConfirmDialog>
+  );
+  return { run, dialog };
+}
+
+/** Small hook for "load data with loading/error/retry". */
+export function useLoader<T>(loader: () => Promise<T>, deps: unknown[]) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [loading, setLoading] = useState(true);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError(null);
+    loader()
+      .then((value) => { if (active) setData(value); })
+      .catch((err) => { if (active) setError(err); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [...deps, tick]);
+  return { data, setData, error, loading, reload: () => setTick((t) => t + 1) };
+}
+
+export const fieldError = (error: unknown, field: string) =>
+  error instanceof ApiError ? error.fieldErrors[field] : undefined;

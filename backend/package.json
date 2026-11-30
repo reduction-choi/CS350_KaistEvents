@@ -3,15 +3,23 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "main": "src/index.js",
+  "main": "src/server.js",
   "scripts": {
-    "build": "node --check src/index.js && node --check src/myEventsStore.js && node --check src/myEventsService.js",
-    "start": "node src/index.js",
-    "dev": "node --watch src/index.js",
-    "test": "node --test"
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "db:init": "node src/scripts/initDb.js",
+    "create-admin": "node src/scripts/createAdmin.js",
+    "test": "node --test --test-concurrency=1",
+    "build": "node --check src/server.js && node --check src/app.js && node --check src/index.js && node --check src/myEventsStore.js && node --check src/myEventsService.js",
+    "legacy:start": "node src/index.js",
+    "seed": "node src/scripts/seedDemo.js",
+    "mail:test": "node src/scripts/sendTestMail.js"
   },
   "dependencies": {
     "cors": "^2.8.6",
-    "express": "^5.3.0"
+    "express": "^5.3.0",
+    "multer": "^2.5.0",
+    "nodemailer": "^10.6.1",
+    "pg": "^8.23.1"
   }
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import Header from '../components/Header';
+import Layout from '../components/Layout';
+import { ConfirmDialog } from '../components/ui';
 import { myEventsService } from '../services/myEventsService';
 import type { EnrollmentVisibility, MyEventsPage as MyEventsResult, MyEventsTab, MyEventItem } from '../types';
 
@@ -71,6 +72,17 @@ function EventSummary({ item, tab }: { item: MyEventItem; tab: MyEventsTab }) {
           </>
         )}
       </dl>
+      {tab === 'upcoming' && (
+        <p className="small my-event-actions">
+          {item.eventId && <Link to={`/events/${item.eventId}`}>View event</Link>}
+          {' · '}
+          <Link to={`/my-events/${encodeURIComponent(item.enrollmentId)}`}>Change visibility</Link>
+          {' · '}
+          {item.canCancel
+            ? <Link to={`/my-events/${encodeURIComponent(item.enrollmentId)}`}>Cancel</Link>
+            : <span className="muted">Cancellation closed (00:00 KST on the event date)</span>}
+        </p>
+      )}
     </article>
   );
 }
@@ -107,9 +119,8 @@ function MyEventsList() {
   };
 
   return (
-    <>
-      <Header />
-      <main className="container my-events">
+    <Layout>
+      <div className="my-events">
         <h1>My Events</h1>
         <p className="muted">Your event application history. Public means visible to friends, not to the internet.</p>
         <div className="tabs" role="tablist" aria-label="My event categories">
@@ -182,8 +193,55 @@ function MyEventsList() {
             <p className="muted small waitlist-note">A waitlist position is informational and does not guarantee a place.</p>
           )}
         </section>
-      </main>
-    </>
+      </div>
+    </Layout>
+  );
+}
+
+/** Self-cancellation with confirmation; hidden after the midnight cutoff (REQ-REG-10/11, REQ-SAFE-01). */
+function CancelSection({ item, onCancelled }: { item: MyEventItem; onCancelled: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const active = item.status === 'REGISTERED' || item.status === 'WAITLISTED';
+  if (!active || item.tab !== 'upcoming') return null;
+  return (
+    <section className="answers-section" aria-labelledby="cancel-heading">
+      <h2 id="cancel-heading">Cancel participation</h2>
+      {item.eventId && <p><Link to={`/events/${item.eventId}`}>Open the event page</Link></p>}
+      {item.canCancel ? (
+        <button className="btn ghost danger-text" type="button" onClick={() => setOpen(true)}>
+          {item.status === 'REGISTERED' ? 'Cancel registration' : 'Leave waitlist'}
+        </button>
+      ) : (
+        <p className="notice">Cancellation is closed. It was available only before {formatKst(item.cancellationDeadline)} (00:00 KST on the event date).</p>
+      )}
+      <ConfirmDialog
+        open={open}
+        title="Cancel your enrollment?"
+        confirmLabel="Yes, cancel"
+        danger
+        busy={busy}
+        error={error}
+        onCancel={() => { setOpen(false); setError(null); }}
+        onConfirm={async () => {
+          setBusy(true);
+          setError(null);
+          try {
+            await myEventsService.cancel(item.enrollmentId);
+            setOpen(false);
+            onCancelled();
+          } catch (err) {
+            setError(err);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <p><strong>{item.event.title}</strong> · {formatKst(item.event.startAt)}</p>
+        <p>{item.status === 'REGISTERED' ? 'Your seat will be offered to the next person on the waitlist.' : 'You will lose your waitlist position.'} You can re-enroll only while registration is still open, with a new queue position.</p>
+      </ConfirmDialog>
+    </section>
   );
 }
 
@@ -232,9 +290,8 @@ function MyEventDetail({ enrollmentId }: { enrollmentId: string }) {
   };
 
   return (
-    <>
-      <Header />
-      <main className="container my-events">
+    <Layout>
+      <div className="my-events">
         <p><Link to="/my-events">← Back to My Events</Link></p>
         {loading && <p className="muted" role="status">Loading event details…</p>}
         {!loading && error && (
@@ -298,6 +355,8 @@ function MyEventDetail({ enrollmentId }: { enrollmentId: string }) {
               </form>
             )}
 
+            <CancelSection item={item} onCancelled={() => setReload((count) => count + 1)} />
+
             {item.answers && item.answers.length > 0 && (
               <section className="answers-section" aria-labelledby="submitted-answers">
                 <h2 id="submitted-answers">Submitted answers</h2>
@@ -315,8 +374,8 @@ function MyEventDetail({ enrollmentId }: { enrollmentId: string }) {
             {item.answers?.length === 0 && <p className="muted">No submitted answers.</p>}
           </article>
         )}
-      </main>
-    </>
+      </div>
+    </Layout>
   );
 }
 

@@ -64,6 +64,10 @@ export interface MyEventItem {
     eventReason: string | null;
   };
   answers?: Array<{ question: string; answer: string }>;
+  /** Added by the DB-backed API: link target and permitted cancel action. */
+  eventId?: string | null;
+  canCancel?: boolean;
+  cancelBlockedReason?: string | null;
   event: {
     title: string;
     organizationName: string;
