@@ -56,7 +56,7 @@ export function DateInput({ control, value, onChange, calendarLabel, withTime = 
   };
   return (
     <div className="date-input">
-      <input {...control} type="text" inputMode="numeric" autoComplete="off" disabled={disabled}
+      <input {...control} type="text" autoComplete="off" disabled={disabled}
         placeholder={withTime ? 'YYYY-MM-DD HH:MM' : 'YYYY-MM-DD'} maxLength={withTime ? 16 : 10}
         value={withTime ? (value ?? '').replace('T', ' ') : (value ?? '')}
         onChange={(e) => onChange(withTime ? e.target.value.replace(' ', 'T') : e.target.value.trim())} />
