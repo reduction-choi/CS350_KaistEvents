@@ -1,6 +1,6 @@
 import { db } from '../db/pool.js';
 import { now } from '../lib/clock.js';
-import { DATE_ONLY, cancellationCutoff, iso, kstMidnight } from '../lib/time.js';
+import { cancellationCutoff, isCalendarDate, iso, kstMidnight } from '../lib/time.js';
 import { FieldErrors, notFound } from '../lib/errors.js';
 import { isId, isString, listParam, parsePage } from '../lib/validate.js';
 import {
@@ -37,9 +37,9 @@ export async function discover(query) {
   // KST calendar date range overlapping the event interval (REQ-DISC-07)
   const from = isString(query.from) && query.from ? query.from : null;
   const to = isString(query.to) && query.to ? query.to : null;
-  if (from && !DATE_ONLY.test(from)) errors.add('from', 'Use the YYYY-MM-DD format.');
-  if (to && !DATE_ONLY.test(to)) errors.add('to', 'Use the YYYY-MM-DD format.');
-  if (from && to && DATE_ONLY.test(from) && DATE_ONLY.test(to) && from > to) {
+  if (from && !isCalendarDate(from)) errors.add('from', 'Use a valid date in the YYYY-MM-DD format.');
+  if (to && !isCalendarDate(to)) errors.add('to', 'Use a valid date in the YYYY-MM-DD format.');
+  if (from && to && isCalendarDate(from) && isCalendarDate(to) && from > to) {
     errors.add('to', 'The end date must be on or after the start date.');
   }
   errors.throwIfAny('Please correct the filters.');

@@ -1,6 +1,6 @@
 import { db } from '../db/pool.js';
 import { now } from '../lib/clock.js';
-import { iso, kstMidnight, DATE_ONLY } from '../lib/time.js';
+import { iso, isCalendarDate, kstMidnight } from '../lib/time.js';
 import { parsePage } from '../lib/validate.js';
 
 /** Append-only audit record (REQ-ADMIN-15). `tx` may be a transaction or the pool. */
@@ -23,8 +23,8 @@ export async function searchAudit(query) {
   if (query.action) { where.push('a.action = ?'); params.push(String(query.action)); }
   if (query.target) { where.push('a.target_id = ?'); params.push(String(query.target)); }
   if (query.targetType) { where.push('a.target_type = ?'); params.push(String(query.targetType)); }
-  if (query.from && DATE_ONLY.test(query.from)) { where.push('a.created_at >= ?'); params.push(kstMidnight(query.from)); }
-  if (query.to && DATE_ONLY.test(query.to)) {
+  if (query.from && isCalendarDate(query.from)) { where.push('a.created_at >= ?'); params.push(kstMidnight(query.from)); }
+  if (query.to && isCalendarDate(query.to)) {
     where.push('a.created_at < ?');
     params.push(new Date(kstMidnight(query.to).getTime() + 86_400_000));
   }

@@ -4,7 +4,7 @@ import { errorMessage } from '../api/client';
 import { applicationsApi, authApi, imagesApi, metaApi } from '../api/endpoints';
 import { useSession } from '../auth/SessionContext';
 import Layout from '../components/Layout';
-import { Avatar, Badge, ConfirmDialog, Field, fieldError, useLoader } from '../components/ui';
+import { Avatar, Badge, ConfirmDialog, Field, FileInput, fieldError, useLoader } from '../components/ui';
 import { formatKst } from '../lib/format';
 import type { Organization, Visibility } from '../types/api';
 
@@ -48,7 +48,7 @@ function ProfileForm() {
         <Avatar url={me.pictureUrl} name={me.name} size={64} />
         <div className="stack-tight">
           <Field label="Profile picture" hint="JPEG or PNG, up to 5 MiB and 4096×4096 pixels." error={fieldError(error, 'file')}>
-            {(p) => <input {...p} type="file" accept="image/jpeg,image/png" onChange={(e) => upload(e.target.files?.[0])} />}
+            {(p) => <FileInput control={p} accept="image/jpeg,image/png" onFile={upload} />}
           </Field>
           {me.pictureUrl && <button className="btn link" type="button" onClick={async () => setMe(await authApi.updateMe({ pictureImageId: null }))}>Remove picture</button>}
         </div>

@@ -4,8 +4,8 @@ import { ApiError, errorMessage } from '../../api/client';
 import { hostApi, imagesApi, organizerApi, type HostScope } from '../../api/endpoints';
 import { useSession } from '../../auth/SessionContext';
 import Layout from '../../components/Layout';
-import { Badge, ConfirmDialog, ErrorBanner, Field, Loading } from '../../components/ui';
-import { formatKst, formatKstRange, fromKstInput, toKstInput } from '../../lib/format';
+import { Badge, ConfirmDialog, DateInput, ErrorBanner, Field, FileInput, Loading } from '../../components/ui';
+import { formatKst, formatKstRange, fromKstInput, isKstInput, toKstInput } from '../../lib/format';
 import { CATEGORY_LABELS, LANGUAGE_LABELS, MODE_LABELS, STATE_LABELS, languageText } from '../../lib/labels';
 import type { Category, EditorEvent, Language, Mode, Question } from '../../types/api';
 
@@ -182,6 +182,9 @@ export default function EventEditorPage({ scope = 'organizer' }: { scope?: HostS
     const errors: Record<string, string> = {};
     if (!form.title.trim()) errors.title = 'A title is required.';
     if (!form.unlimited && form.capacity.trim() && !/^\d+$/.test(form.capacity.trim())) errors.capacity = 'Capacity must be a whole number from 1 to 10000.';
+    for (const key of ['startAt', 'endAt', 'registrationDeadline'] as const) {
+      if (form[key] && !isKstInput(form[key])) errors[key] = 'Enter a valid date and time as YYYY-MM-DD HH:MM (24-hour).';
+    }
     setLocalErrors(errors);
     return Object.keys(errors).length === 0;
   };
@@ -298,11 +301,11 @@ export default function EventEditorPage({ scope = 'organizer' }: { scope?: HostS
               {form.language === 'OTHER' && <Field label="Language name" required error={fe.languageLabel}>{(p) => <input {...p} maxLength={50} value={form.languageLabel} onChange={(e) => set('languageLabel', e.target.value)} />}</Field>}
             </div>
             <div className="two-col">
-              <Field label="Starts (KST)" required error={fe.startAt}>{(p) => <input {...p} type="datetime-local" value={form.startAt} onChange={(e) => set('startAt', e.target.value)} />}</Field>
-              <Field label="Ends (KST)" required error={fe.endAt}>{(p) => <input {...p} type="datetime-local" value={form.endAt} onChange={(e) => set('endAt', e.target.value)} />}</Field>
+              <Field label="Starts (KST)" required error={fe.startAt}>{(p) => <DateInput control={p} withTime calendarLabel="Choose start date and time" value={form.startAt} onChange={(v) => set('startAt', v)} />}</Field>
+              <Field label="Ends (KST)" required error={fe.endAt}>{(p) => <DateInput control={p} withTime calendarLabel="Choose end date and time" value={form.endAt} onChange={(v) => set('endAt', v)} />}</Field>
             </div>
             <Field label="Registration deadline (KST)" required hint="Must be in the future and no later than the start. It cannot be changed after it passes." error={fe.registrationDeadline}>
-              {(p) => <input {...p} type="datetime-local" value={form.registrationDeadline} onChange={(e) => set('registrationDeadline', e.target.value)} />}
+              {(p) => <DateInput control={p} withTime calendarLabel="Choose registration deadline" value={form.registrationDeadline} onChange={(v) => set('registrationDeadline', v)} />}
             </Field>
             <Field label="Mode" required error={fe.mode}>
               {(p) => <select {...p} value={form.mode} onChange={(e) => set('mode', e.target.value)}><option value="">Choose…</option>{Object.entries(MODE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>}
@@ -320,7 +323,7 @@ export default function EventEditorPage({ scope = 'organizer' }: { scope?: HostS
               <Field label="Contact details (optional)" error={fe.contactText}>{(p) => <input {...p} maxLength={500} value={form.contactText} onChange={(e) => set('contactText', e.target.value)} />}</Field>
             </div>
             <Field label="Event image" required hint="JPEG or PNG, up to 5 MiB and 4096×4096 pixels." error={fe.imageId ?? fe.file}>
-              {(p) => <input {...p} type="file" accept="image/jpeg,image/png" onChange={(e) => uploadImage(e.target.files?.[0])} />}
+              {(p) => <FileInput control={p} accept="image/jpeg,image/png" onFile={uploadImage} />}
             </Field>
             {form.imageUrl && <img className="editor-image" src={form.imageUrl} alt={form.imageAlt || 'Uploaded event image'} />}
             <Field label="Image description (alternative text)" required error={fe.imageAlt}>{(p) => <input {...p} maxLength={200} value={form.imageAlt} onChange={(e) => set('imageAlt', e.target.value)} />}</Field>

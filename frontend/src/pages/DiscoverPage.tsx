@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { eventsApi, metaApi, type DiscoverQuery } from '../api/endpoints';
 import Layout from '../components/Layout';
-import { Badge, ErrorBanner, Field, Loading, Pagination, fieldError, useLoader } from '../components/ui';
+import { Badge, DateInput, ErrorBanner, Field, Loading, Pagination, fieldError, useLoader } from '../components/ui';
 import { formatKstRange } from '../lib/format';
 import { AVAILABILITY_LABELS, CATEGORY_LABELS, LANGUAGE_LABELS, MODE_LABELS, languageText, seatsText } from '../lib/labels';
 import type { Category, EventCard, Language, Organization } from '../types/api';
@@ -97,13 +97,14 @@ export default function DiscoverPage() {
             {(p) => <input {...p} type="search" value={draft.q} onChange={(e) => setDraft({ ...draft, q: e.target.value })} />}
           </Field>
           <div className="two-col">
-            <Field label="From (KST date)" error={fieldError(error, 'from')}>
-              {(p) => <input {...p} type="date" value={draft.from} onChange={(e) => setDraft({ ...draft, from: e.target.value })} />}
+            <Field label="From" error={fieldError(error, 'from')}>
+              {(p) => <DateInput control={p} calendarLabel="Choose From date" value={draft.from} onChange={(from) => setDraft({ ...draft, from })} />}
             </Field>
-            <Field label="To (KST date)" error={fieldError(error, 'to')}>
-              {(p) => <input {...p} type="date" value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} />}
+            <Field label="To" error={fieldError(error, 'to')}>
+              {(p) => <DateInput control={p} calendarLabel="Choose To date" value={draft.to} onChange={(to) => setDraft({ ...draft, to })} />}
             </Field>
           </div>
+          <p className="muted small">Dates are in KST.</p>
           <fieldset>
             <legend>Category</legend>
             <div className="checks">

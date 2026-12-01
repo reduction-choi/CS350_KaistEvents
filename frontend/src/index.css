@@ -2,16 +2,18 @@
   --primary: #004191; /* KAIST blue */
   --primary-light: #e8eef7;
   --bg: #f5f7fa;
-  --text: #1c2430;
+  --text: #333333; /* KLMS body text */
   --muted: #58636f;
-  --border: #dde2e8;
+  --border: #cdd2d8; /* card, table and section dividers */
+  --input-border: #868c94; /* text box outline, 3.4:1 on white (WCAG 1.4.11) */
   --danger: #b42318;
-  font-family: 'Pretendard', -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+  font-family: 'Noto Sans KR', -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; /* KLMS typeface, loaded in index.html */
   color: var(--text);
   background: var(--bg);
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
+button { font-family: inherit; }
 a { color: var(--primary); }
 
 .center { display: grid; place-items: center; height: 100vh; }
@@ -33,7 +35,7 @@ a { color: var(--primary); }
 
 input, select, textarea {
   width: 100%; padding: 10px 12px; margin-top: 6px;
-  border: 1px solid var(--border); border-radius: 8px; font: inherit;
+  border: 1px solid var(--input-border); border-radius: 8px; font: inherit;
 }
 input:focus-visible, select:focus-visible, textarea:focus-visible,
 button:focus-visible, a:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
@@ -211,6 +213,28 @@ th { background: var(--bg); white-space: nowrap; }
 .dialog h2 { margin-top: 0; font-size: 1.2rem; }
 .dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 .dialog-body { display: grid; gap: 10px; }
+
+/* date input: typed YYYY-MM-DD + calendar button (native picker sits invisibly under the button) */
+.date-input { position: relative; }
+.date-input input[type="text"] { padding-right: 46px; }
+.date-input-button { position: absolute; right: 4px; bottom: 4px; width: 38px; height: 36px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.date-input-button:hover { background: var(--primary-light); color: var(--primary); }
+.date-input-picker { position: absolute; right: 4px; bottom: 4px; width: 38px; height: 36px; margin: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+
+/* file input: English "Choose file" button (native input stays focusable but visually hidden) */
+.file-input { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+.file-input label { margin: 0; }
+.file-input input:focus-visible + label { outline: 3px solid var(--primary); outline-offset: 2px; }
+
+/* header: KAIST LMS style (solid KAIST blue bar, white text) */
+.header { background: var(--primary); border-bottom: 0; color: #fff; }
+.header a { color: #fff; }
+.logo { display: inline-flex; align-items: center; gap: 8px; letter-spacing: 0.02em; }
+.logo-tag { padding: 0 8px; border-radius: 4px; background: #fff; color: var(--primary); font-weight: 700; font-size: 1rem; line-height: 1.6; }
+.header .nav a.active { border-bottom-color: #fff; }
+.header .nav a:hover { border-bottom-color: rgba(255, 255, 255, 0.5); }
+.header .nav-user { color: rgba(255, 255, 255, 0.85); }
+.header a:focus-visible, .header button:focus-visible { outline-color: #fff; }
 
 @media (max-width: 860px) {
   .discover, .detail-layout { grid-template-columns: minmax(0, 1fr); }

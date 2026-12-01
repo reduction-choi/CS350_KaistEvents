@@ -13,7 +13,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     <>
       <a className="skip-link" href="#main">Skip to content</a>
       <header className="header">
-        <NavLink to="/discover" className="logo">KAIST Events</NavLink>
+        <NavLink to="/discover" className="logo" aria-label="KAIST Events home">KAIST <span className="logo-tag" aria-hidden="true">Events</span></NavLink>
         {me && (
           <nav className="nav" aria-label="Main">
             <NavLink to="/discover">Discover</NavLink>

@@ -39,8 +39,15 @@ export function toKstInput(value: string | null | undefined) {
   return p ? `${p.y}-${p.m}-${p.d}T${p.h}:${p.min}` : '';
 }
 
-/** <input type="datetime-local"> value (KST wall clock) -> ISO instant. */
+/** True for a complete, real KST wall-clock value "YYYY-MM-DDTHH:MM" (rejects 2026-02-30T10:00, 24:00). */
+export function isKstInput(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}:00+09:00`);
+  return Number.isFinite(date.getTime()) && toKstInput(date.toISOString()) === value;
+}
+
+/** datetime-local style value (KST wall clock) -> ISO instant; null when empty or not a valid date and time. */
 export function fromKstInput(value: string) {
-  if (!value) return null;
+  if (!value || !isKstInput(value)) return null;
   return new Date(`${value}:00+09:00`).toISOString();
 }

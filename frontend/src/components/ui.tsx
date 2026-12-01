@@ -26,6 +26,67 @@ export function Field({ label, error, hint, required, children }: FieldProps) {
   );
 }
 
+type FieldControlProps = Parameters<FieldProps['children']>[0];
+
+const CalendarIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+    <rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18M8 3v4M16 3v4" />
+  </svg>
+);
+
+/**
+ * Date (YYYY-MM-DD) or date and time (YYYY-MM-DD HH:MM, 24-hour) typed in English whatever the browser
+ * language; native date inputs show the browser's own format (e.g. 연도-월-일). With `withTime` the value
+ * keeps the datetime-local format (YYYY-MM-DDTHH:MM). The calendar button opens the native picker as a shortcut.
+ */
+export function DateInput({ control, value, onChange, calendarLabel, withTime = false, disabled }: {
+  control: FieldControlProps;
+  value: string | undefined;
+  onChange: (value: string) => void;
+  calendarLabel: string;
+  withTime?: boolean;
+  disabled?: boolean;
+}) {
+  const picker = useRef<HTMLInputElement>(null);
+  const complete = withTime ? /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/ : /^\d{4}-\d{2}-\d{2}$/;
+  const openPicker = () => {
+    const el = picker.current;
+    if (!el) return;
+    try { el.showPicker(); } catch { el.focus(); }
+  };
+  return (
+    <div className="date-input">
+      <input {...control} type="text" inputMode="numeric" autoComplete="off" disabled={disabled}
+        placeholder={withTime ? 'YYYY-MM-DD HH:MM' : 'YYYY-MM-DD'} maxLength={withTime ? 16 : 10}
+        value={withTime ? (value ?? '').replace('T', ' ') : (value ?? '')}
+        onChange={(e) => onChange(withTime ? e.target.value.replace(' ', 'T') : e.target.value.trim())} />
+      <button type="button" className="date-input-button" onClick={openPicker} aria-label={calendarLabel} disabled={disabled}>
+        <CalendarIcon />
+      </button>
+      <input ref={picker} type={withTime ? 'datetime-local' : 'date'} className="date-input-picker" tabIndex={-1} aria-hidden="true"
+        value={value && complete.test(value) ? value : ''} onChange={(e) => onChange(e.target.value)} />
+    </div>
+  );
+}
+
+/** File chooser with English text whatever the browser language (the native one shows e.g. 파일 선택). */
+export function FileInput({ control, accept, onFile, disabled }: {
+  control: FieldControlProps;
+  accept: string;
+  onFile: (file: File | undefined) => void;
+  disabled?: boolean;
+}) {
+  const [fileName, setFileName] = useState('');
+  return (
+    <div className="file-input">
+      <input {...control} type="file" className="sr-only" accept={accept} disabled={disabled}
+        onChange={(e) => { const file = e.target.files?.[0]; setFileName(file?.name ?? ''); onFile(file); }} />
+      <label htmlFor={control.id} className="btn ghost small-btn" aria-hidden="true">Choose file</label>
+      <span className="muted small" aria-hidden="true">{fileName || 'No file chosen'}</span>
+    </div>
+  );
+}
+
 export function ErrorBanner({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   if (!error) return null;
   return (

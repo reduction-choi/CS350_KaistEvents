@@ -3,7 +3,7 @@ import { Link, NavLink, useParams } from 'react-router-dom';
 import { errorMessage } from '../../api/client';
 import { adminApi } from '../../api/endpoints';
 import Layout from '../../components/Layout';
-import { Badge, ConfirmDialog, ErrorBanner, Field, Loading, Pagination, fieldError, useLoader, useReauth } from '../../components/ui';
+import { Badge, ConfirmDialog, DateInput, ErrorBanner, Field, Loading, Pagination, fieldError, useLoader, useReauth } from '../../components/ui';
 import { formatKst } from '../../lib/format';
 import { STATE_LABELS } from '../../lib/labels';
 import type { AdminEventRow, Organization } from '../../types/api';
@@ -400,8 +400,8 @@ function Audit() {
         <Field label="Actor (email or id)">{(p) => <input {...p} value={filters.actor} onChange={(e) => setFilters({ ...filters, actor: e.target.value })} />}</Field>
         <Field label="Action">{(p) => <input {...p} placeholder="e.g. EVENT_DELETE" value={filters.action} onChange={(e) => setFilters({ ...filters, action: e.target.value })} />}</Field>
         <Field label="Target id">{(p) => <input {...p} value={filters.target} onChange={(e) => setFilters({ ...filters, target: e.target.value })} />}</Field>
-        <Field label="From (KST)">{(p) => <input {...p} type="date" value={filters.from} onChange={(e) => setFilters({ ...filters, from: e.target.value })} />}</Field>
-        <Field label="To (KST)">{(p) => <input {...p} type="date" value={filters.to} onChange={(e) => setFilters({ ...filters, to: e.target.value })} />}</Field>
+        <Field label="From (KST)">{(p) => <DateInput control={p} calendarLabel="Choose From date" value={filters.from} onChange={(from) => setFilters({ ...filters, from })} />}</Field>
+        <Field label="To (KST)">{(p) => <DateInput control={p} calendarLabel="Choose To date" value={filters.to} onChange={(to) => setFilters({ ...filters, to })} />}</Field>
         <button className="btn primary" type="submit">Search</button>
       </form>
       <p className="muted small">Audit history is read-only.</p>

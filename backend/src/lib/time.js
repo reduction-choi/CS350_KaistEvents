@@ -42,3 +42,10 @@ export function cancellationCutoff(startAt) {
 export const iso = (value) => (value ? new Date(value).toISOString() : null);
 
 export const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** True for a real YYYY-MM-DD calendar date (rejects 2026-13-45 and 2026-02-30). */
+export function isCalendarDate(value) {
+  if (typeof value !== 'string' || !DATE_ONLY.test(value)) return false;
+  const instant = kstMidnight(value);
+  return !Number.isNaN(instant.getTime()) && kstDate(instant) === value;
+}
