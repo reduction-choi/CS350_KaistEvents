@@ -448,3 +448,4 @@ curl -b ck.txt -H "X-Requested-With: KAISTEvents" -H "Content-Type: application/
 | `frontend/tsconfig.tsbuildinfo` | 빌드 산출물 — `.gitignore`에 추가 권장 |
 
 이전 README(메모리 기반 My Events 구 서버의 실행 방법, 샘플 사용자 전환, 수동 접근성 체크리스트)는 git 기록(커밋 `6072a01`)에서 볼 수 있습니다.
+
