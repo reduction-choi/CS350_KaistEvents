@@ -582,6 +582,46 @@ describe('KAIST Events API (PostgreSQL)', { skip }, () => {
     assert.equal(Number((await mods.db.one('SELECT COUNT(*) AS n FROM enrollments WHERE user_id = ?', [u.id])).n), 1);
   });
 
+  test('HIST-08: visibility change rechecks time after an event lock', async () => {
+    setNow('2028-01-01T03:00:00.000Z');
+    const { organizer, org } = await makeOrganizer();
+    const event = await publishEvent(organizer, org, { capacity: 5 });
+    const u = await makeUser({ name: 'Visibility Race' });
+    const reg = await call(u, 'POST', `/events/${event.id}/registrations`, { visibility: 'PRIVATE' });
+    assert.equal(reg.status, 201);
+    const id = reg.body.enrollment.id;
+    const { changeVisibilityInDb } = await import('../src/services/myEventsDbAdapter.js');
+    const client = await mods.pool.getPool().connect();
+    let pending;
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT id FROM events WHERE id = $1 FOR UPDATE', [event.id]);
+      // Attach a rejection handler immediately so a fast failure cannot be unhandled.
+      pending = changeVisibilityInDb(u, id, 'PUBLIC').then(
+        (value) => ({ value }), (error) => ({ error }),
+      );
+      let blocked = false;
+      for (let i = 0; i < 200; i += 1) {
+        const row = await mods.db.one(`SELECT COUNT(*) AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'
+            AND query LIKE 'SELECT * FROM events WHERE id = % FOR UPDATE'`);
+        if (Number(row.n) > 0) { blocked = true; break; }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.ok(blocked, 'visibility update must wait for the event row lock');
+      setNow(event.endAt); // exact end boundary, even if lifecycle worker has not run
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+      if (pending) await pending;
+    }
+    const outcome = await pending;
+    assert.equal(outcome.error?.code, 'NOT_EDITABLE');
+    assert.equal((await mods.db.one('SELECT visibility FROM enrollments WHERE id = ?', [id])).visibility, 'PRIVATE');
+    const denied = await call(u, 'PATCH', `/my-events/${id}/visibility`, { visibility: 'PUBLIC' });
+    assert.equal(denied.status, 409);
+  });
+
   test('AT-18: completed then Admin-deleted event keeps owner history as a tombstone', async () => {
     setNow('2028-01-01T03:00:00.000Z');
     const { organizer, org } = await makeOrganizer();

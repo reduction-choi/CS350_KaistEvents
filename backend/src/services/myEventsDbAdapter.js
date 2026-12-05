@@ -4,13 +4,13 @@
  * reused unchanged. Only the current user's records (plus the waitlist rows needed for
  * position numbers) are loaded per request.
  */
-import { db } from '../db/pool.js';
+import { db, transaction } from '../db/pool.js';
 import { now } from '../lib/clock.js';
 import { iso } from '../lib/time.js';
 import { isId } from '../lib/validate.js';
-import { notFound, conflict } from '../lib/errors.js';
+import { notFound, conflict, forbidden } from '../lib/errors.js';
 import {
-  changeVisibility, getHistoricalEnrollment, getMyEventDetail, listMyEvents,
+  getHistoricalEnrollment, getMyEventDetail, listMyEvents,
 } from '../myEventsService.js';
 import { completedSnapshot, effectiveState, locationText } from './eventCommon.js';
 import { canSelfCancel } from './enrollmentService.js';
@@ -37,32 +37,31 @@ function toStoreEvent(row, at) {
   };
 }
 
-async function buildStore({ enrollmentWhere, params, viewer }) {
-  const at = now();
-  const own = await db.q(`SELECT * FROM enrollments WHERE ${enrollmentWhere}`, params);
+async function buildStore({ enrollmentWhere, params, viewer, query = db, at = now() }) {
+  const own = await query.q(`SELECT * FROM enrollments WHERE ${enrollmentWhere}`, params);
   const eventIds = [...new Set(own.map((e) => e.event_id))];
   const events = eventIds.length
-    ? await db.q(
+    ? await query.q(
       `SELECT e.*, o.name AS organization_name FROM events e JOIN organizations o ON o.id = e.organization_id WHERE e.id IN (?)`,
       [eventIds],
     )
     : [];
   const waitlist = eventIds.length
-    ? await db.q(
+    ? await query.q(
       `SELECT id, user_id, event_id, status, visibility, enqueued_at FROM enrollments
         WHERE event_id IN (?) AND status = 'WAITLISTED'`,
       [eventIds],
     )
     : [];
   const answers = own.length
-    ? await db.q(
+    ? await query.q(
       `SELECT a.enrollment_id, a.value, q.label, q.position FROM enrollment_answers a
          JOIN registration_questions q ON q.id = a.question_id WHERE a.enrollment_id IN (?) ORDER BY q.position`,
       [own.map((e) => e.id)],
     )
     : [];
   const assignments = viewer
-    ? await db.q(`SELECT user_id, organization_id, status FROM organizer_assignments WHERE user_id = ? AND status <> 'REVOKED'`, [viewer.id])
+    ? await query.q(`SELECT user_id, organization_id, status FROM organizer_assignments WHERE user_id = ? AND status <> 'REVOKED'`, [viewer.id])
     : [];
 
   const toStoreEnrollment = (row, withAnswers) => ({
@@ -128,17 +127,37 @@ export async function getMyEventDetailFromDb(user, enrollmentId) {
 /** Visibility change on an active, upcoming enrollment (REQ-SOC-12, REQ-HIST-08). */
 export async function changeVisibilityInDb(user, enrollmentId, visibility) {
   if (!isId(enrollmentId)) throw notFound();
-  const ctx = await buildStore({ enrollmentWhere: 'id = ? AND user_id = ?', params: [enrollmentId, user.id], viewer: user });
-  const result = changeVisibility(ctx.store, user.id, enrollmentId, visibility, ctx.at);
-  if (result.kind === 'not-found') throw notFound();
-  if (result.kind === 'invalid') return { kind: 'invalid' };
-  if (result.kind === 'not-editable') throw conflict('NOT_EDITABLE', 'This enrollment can no longer be changed.');
-  await db.q(
-    `UPDATE enrollments SET visibility = ? WHERE id = ? AND user_id = ? AND status IN ('REGISTERED','WAITLISTED')`,
-    [visibility, enrollmentId, user.id],
-  );
-  ctx.rawEnrollments.get(enrollmentId).visibility = visibility;
-  return { kind: 'updated', detail: decorate(result.detail, ctx) };
+  if (visibility !== 'PRIVATE' && visibility !== 'PUBLIC') return { kind: 'invalid' };
+  const notEditable = () => conflict('NOT_EDITABLE', 'This enrollment can no longer be changed.');
+
+  return transaction(async (tx) => {
+    // Account -> event -> enrollment follows the registration lock order.
+    const account = await tx.one('SELECT status FROM users WHERE id = ? FOR UPDATE', [user.id]);
+    if (!account || account.status !== 'ACTIVE') throw forbidden('Your account is not active.');
+    const peek = await tx.one('SELECT event_id FROM enrollments WHERE id = ? AND user_id = ?', [enrollmentId, user.id]);
+    if (!peek) throw notFound();
+    const event = await tx.one('SELECT * FROM events WHERE id = ? FOR UPDATE', [peek.event_id]);
+    const enrollment = await tx.one('SELECT * FROM enrollments WHERE id = ? AND user_id = ? FOR UPDATE', [enrollmentId, user.id]);
+    if (!enrollment || !event) throw notFound();
+
+    // Read the clock only after waiting for locks; never use a stale request timestamp.
+    const at = now();
+    if (event.deleted_at || !['PUBLISHED', 'REGISTRATION_CLOSED'].includes(effectiveState(event, at))
+      || !['REGISTERED', 'WAITLISTED'].includes(enrollment.status)
+      || !event.end_at || at >= new Date(event.end_at)) throw notEditable();
+
+    const updated = await tx.q(
+      `UPDATE enrollments SET visibility = ? WHERE id = ? AND user_id = ?
+        AND status IN ('REGISTERED','WAITLISTED') RETURNING id`,
+      [visibility, enrollmentId, user.id],
+    );
+    if (updated.affectedRows !== 1) throw notEditable();
+
+    const ctx = await buildStore({ enrollmentWhere: 'id = ? AND user_id = ?', params: [enrollmentId, user.id], viewer: user, query: tx, at });
+    const detail = getMyEventDetail(ctx.store, user.id, enrollmentId, at);
+    if (!detail) throw notFound();
+    return { kind: 'updated', detail: decorate(detail, ctx) };
+  });
 }
 
 /** Cancelled / deleted event history access (REQ-HIST-06/07). */
