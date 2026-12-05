@@ -184,6 +184,8 @@ CREATE TABLE IF NOT EXISTS enrollments (
 CREATE UNIQUE INDEX IF NOT EXISTS uq_enrollment_active ON enrollments (user_id, event_id) WHERE status IN ('REGISTERED','WAITLISTED');
 CREATE INDEX IF NOT EXISTS ix_enrollment_event ON enrollments (event_id, status, enqueued_at);
 CREATE INDEX IF NOT EXISTS ix_enrollment_user ON enrollments (user_id);
+-- My Events: range counts use the same stable FIFO ordering as the application.
+CREATE INDEX IF NOT EXISTS ix_enrollment_waitlist_order ON enrollments (event_id, enqueued_at, id) WHERE status = 'WAITLISTED';
 
 CREATE TABLE IF NOT EXISTS enrollment_answers (
   enrollment_id  VARCHAR(36) COLLATE "C" NOT NULL REFERENCES enrollments(id),

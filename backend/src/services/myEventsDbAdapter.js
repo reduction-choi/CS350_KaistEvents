@@ -10,7 +10,7 @@ import { iso } from '../lib/time.js';
 import { isId } from '../lib/validate.js';
 import { notFound, conflict, forbidden } from '../lib/errors.js';
 import {
-  getHistoricalEnrollment, getMyEventDetail, listMyEvents,
+  getHistoricalEnrollment, getMyEventDetail, listMyEvents, MAX_PAGE_SIZE,
 } from '../myEventsService.js';
 import { completedSnapshot, effectiveState, locationText } from './eventCommon.js';
 import { canSelfCancel } from './enrollmentService.js';
@@ -113,9 +113,70 @@ function decorate(item, ctx) {
 }
 
 export async function listMyEventsFromDb(user, tab, page) {
-  const ctx = await buildStore({ enrollmentWhere: 'user_id = ?', params: [user.id], viewer: user });
-  const result = listMyEvents(ctx.store, user.id, tab, page, ctx.at);
-  return { ...result, items: result.items.map((item) => decorate(item, ctx)) };
+  if (!['upcoming', 'past', 'cancelled'].includes(tab)) throw new TypeError('Invalid tab');
+  if (!Number.isInteger(page) || page < 1) throw new TypeError('Invalid page');
+  const at = now();
+  const offset = (page - 1) * MAX_PAGE_SIZE;
+  // Match tabFor() including completed snapshots and deleted-event history.
+  const end = `COALESCE((e.completed_snapshot->>'endAt')::timestamptz, e.end_at)`;
+  const active = `en.status IN ('REGISTERED','WAITLISTED') AND e.state <> 'CANCELLED'`;
+  const filters = {
+    upcoming: `${active} AND e.deleted_at IS NULL AND ${end} > ?`,
+    past: `${active} AND NOT COALESCE(${end} > ?, FALSE)`,
+    cancelled: `en.status IN ('STUDENT_CANCELLED','EVENT_CANCELLED')`,
+  };
+  const sort = { upcoming: 'e.start_at', past: end, cancelled: 'en.cancelled_at' }[tab];
+  const direction = tab === 'upcoming' ? 'ASC' : 'DESC';
+  const params = tab === 'cancelled' ? [user.id] : [user.id, at];
+
+  // One statement: total, page and waitlist positions share one MVCC snapshot.
+  // Only selected enrollments and their events cross the DB boundary.
+  const rows = await db.q(`
+    WITH matched AS (
+      SELECT en.id, ${sort} AS sort_at
+      FROM enrollments en JOIN events e ON e.id = en.event_id
+      WHERE en.user_id = ? AND ${filters[tab]}
+    ), page_rows AS (
+      SELECT id, sort_at FROM matched ORDER BY sort_at ${direction} NULLS LAST, id ASC LIMIT ? OFFSET ?
+    )
+    SELECT totals.total, to_jsonb(en) AS enrollment,
+      to_jsonb(e) || jsonb_build_object('organization_name', o.name) AS event,
+      CASE WHEN en.status = 'WAITLISTED' AND e.deleted_at IS NULL AND e.end_at > ? THEN (
+        SELECT COUNT(*) FROM enrollments w
+        WHERE w.event_id = en.event_id AND w.status = 'WAITLISTED'
+          AND (w.enqueued_at, w.id) <= (en.enqueued_at, en.id)
+      ) ELSE NULL END AS waitlist_position
+    FROM (SELECT COUNT(*) AS total FROM matched) totals
+    LEFT JOIN page_rows p ON TRUE
+    LEFT JOIN enrollments en ON en.id = p.id
+    LEFT JOIN events e ON e.id = en.event_id
+    LEFT JOIN organizations o ON o.id = e.organization_id
+    ORDER BY p.sort_at ${direction} NULLS LAST, p.id ASC`,
+  [...params, MAX_PAGE_SIZE, offset, at]);
+
+  const total = Number(rows[0]?.total ?? 0);
+  const own = rows.filter((row) => row.enrollment);
+  const rawEvents = new Map(own.map(({ event }) => [event.id, event]));
+  const rawEnrollments = new Map(own.map(({ enrollment }) => [enrollment.id, enrollment]));
+  const events = [...rawEvents.values()];
+  const store = {
+    users: [], organizerAssignments: [],
+    organizations: [...new Map(events.map((e) => [e.organization_id, { id: e.organization_id, name: e.organization_name }])).values()],
+    events: events.map((e) => toStoreEvent(e, at)),
+    enrollments: own.map(({ enrollment: row }) => ({
+      id: row.id, userId: row.user_id, eventId: row.event_id, status: row.status,
+      visibility: row.visibility ?? 'PRIVATE', enqueuedAt: iso(row.enqueued_at),
+      registeredAt: iso(row.registered_at), promotedAt: iso(row.promoted_at),
+      cancelledAt: iso(row.cancelled_at), answers: [],
+    })),
+    waitlistPositions: new Map(own.filter((row) => row.waitlist_position !== null)
+      .map((row) => [row.enrollment.id, Number(row.waitlist_position)])),
+  };
+  // Reuse the existing serialization contract; SQL has already selected the page.
+  const result = listMyEvents(store, user.id, tab, 1, at);
+  const ctx = { at, rawEvents, rawEnrollments, store };
+  return { ...result, page, total, totalPages: Math.ceil(total / MAX_PAGE_SIZE),
+    items: result.items.map((item) => decorate(item, ctx)) };
 }
 
 export async function getMyEventDetailFromDb(user, enrollmentId) {
