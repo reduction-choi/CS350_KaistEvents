@@ -582,6 +582,106 @@ describe('KAIST Events API (PostgreSQL)', { skip }, () => {
     assert.equal(Number((await mods.db.one('SELECT COUNT(*) AS n FROM enrollments WHERE user_id = ?', [u.id])).n), 1);
   });
 
+  test('HIST-08: visibility change rechecks time after an event lock', async () => {
+    setNow('2028-01-01T03:00:00.000Z');
+    const { organizer, org } = await makeOrganizer();
+    const event = await publishEvent(organizer, org, { capacity: 5 });
+    const u = await makeUser({ name: 'Visibility Race' });
+    const reg = await call(u, 'POST', `/events/${event.id}/registrations`, { visibility: 'PRIVATE' });
+    assert.equal(reg.status, 201);
+    const id = reg.body.enrollment.id;
+    const { changeVisibilityInDb } = await import('../src/services/myEventsDbAdapter.js');
+    const client = await mods.pool.getPool().connect();
+    let pending;
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT id FROM events WHERE id = $1 FOR UPDATE', [event.id]);
+      // Attach a rejection handler immediately so a fast failure cannot be unhandled.
+      pending = changeVisibilityInDb(u, id, 'PUBLIC').then(
+        (value) => ({ value }), (error) => ({ error }),
+      );
+      let blocked = false;
+      for (let i = 0; i < 200; i += 1) {
+        const row = await mods.db.one(`SELECT COUNT(*) AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'
+            AND query LIKE 'SELECT * FROM events WHERE id = % FOR UPDATE'`);
+        if (Number(row.n) > 0) { blocked = true; break; }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.ok(blocked, 'visibility update must wait for the event row lock');
+      setNow(event.endAt); // exact end boundary, even if lifecycle worker has not run
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+      if (pending) await pending;
+    }
+    const outcome = await pending;
+    assert.equal(outcome.error?.code, 'NOT_EDITABLE');
+    assert.equal((await mods.db.one('SELECT visibility FROM enrollments WHERE id = ?', [id])).visibility, 'PRIVATE');
+    const denied = await call(u, 'PATCH', `/my-events/${id}/visibility`, { visibility: 'PUBLIC' });
+    assert.equal(denied.status, 409);
+  });
+
+  test('HIST-01..10: paginated list preserves detail, order, waitlist rank and totals', async () => {
+    setNow('2028-01-01T03:00:00.000Z');
+    const { organizer, org } = await makeOrganizer();
+    const owner = await makeUser({ name: 'Paged History' });
+    const other = await makeUser({ name: 'Earlier Waiter' });
+    const upcoming = [];
+    // 55 events, two start-time ties per group; IDs define the stable tie order.
+    for (let i = 0; i < 55; i += 1) {
+      const eventId = randomUUID();
+      const id = randomUUID();
+      const start = new Date(current.getTime() + (2 + Math.floor(i / 2)) * DAY);
+      const end = new Date(start.getTime() + HOUR);
+      await mods.db.q(`INSERT INTO events (id, organization_id, creator_id, title, mode, venue, state,
+        start_at, end_at, registration_deadline, capacity, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 'IN_PERSON', 'E3', 'PUBLISHED', ?, ?, ?, 10, ?, ?)`,
+      [eventId, org.id, organizer.id, `Paged event ${i}`, start, end, start, current, current]);
+      const status = i === 0 ? 'WAITLISTED' : 'REGISTERED';
+      if (i === 0) await mods.db.q(`INSERT INTO enrollments (id, user_id, event_id, status, visibility, enqueued_at, created_at)
+        VALUES (?, ?, ?, 'WAITLISTED', 'PRIVATE', ?, ?)`, [randomUUID(), other.id, eventId, new Date(current.getTime() - 1000), current]);
+      await mods.db.q(`INSERT INTO enrollments (id, user_id, event_id, status, visibility, enqueued_at, created_at)
+        VALUES (?, ?, ?, ?, 'PRIVATE', ?, ?)`, [id, owner.id, eventId, status, current, current]);
+      upcoming.push({ id, start, status });
+    }
+    upcoming.sort((a, b) => a.start - b.start || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const first = await call(owner, 'GET', '/my-events?tab=upcoming&page=1');
+    const second = await call(owner, 'GET', '/my-events?tab=upcoming&page=2');
+    const third = await call(owner, 'GET', '/my-events?tab=upcoming&page=3');
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.equal(second.status, 200);
+    assert.equal(third.status, 200);
+    assert.equal(first.body.total, 55);
+    assert.equal(first.body.totalPages, 2);
+    assert.equal(first.body.pageSize, 50);
+    assert.equal(second.body.page, 2);
+    assert.equal(third.body.total, 55);
+    assert.deepEqual(third.body.items, []);
+    const items = [...first.body.items, ...second.body.items];
+    assert.deepEqual(items.map((item) => item.enrollmentId), upcoming.map((item) => item.id));
+    assert.equal(items.find((item) => item.status === 'WAITLISTED').waitlistPosition, 2);
+    for (const item of [items[0], items[54]]) {
+      const detail = await call(owner, 'GET', `/my-events/${item.enrollmentId}`);
+      assert.equal(detail.status, 200);
+      const { answers, ...withoutAnswers } = detail.body;
+      assert.deepEqual(item, withoutAnswers);
+    }
+    const cancelled = items.find((item) => item.status === 'REGISTERED');
+    await mods.db.q(`UPDATE enrollments SET status = 'STUDENT_CANCELLED', cancelled_at = ? WHERE id = ?`, [current, cancelled.enrollmentId]);
+    const history = await call(owner, 'GET', '/my-events?tab=cancelled');
+    assert.equal(history.body.total, 1);
+    assert.equal(history.body.items[0].enrollmentId, cancelled.enrollmentId);
+    advance(40 * DAY);
+    const past = await call(owner, 'GET', '/my-events?tab=past');
+    assert.equal(past.body.total, 54);
+    assert.ok(past.body.items.every((item) => item.waitlistPosition === null));
+    assert.deepEqual(past.body.items.map((item) => item.enrollmentId), upcoming
+      .filter((item) => item.id !== cancelled.enrollmentId)
+      .sort((a, b) => b.start - a.start || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .slice(0, 50).map((item) => item.id));
+  });
+
   test('AT-18: completed then Admin-deleted event keeps owner history as a tombstone', async () => {
     setNow('2028-01-01T03:00:00.000Z');
     const { organizer, org } = await makeOrganizer();

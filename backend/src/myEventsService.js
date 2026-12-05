@@ -34,6 +34,8 @@ function compareId(left, right) {
 
 function waitlistPosition(store, enrollment) {
   if (enrollment.status !== 'WAITLISTED') return null;
+  // DB-backed list queries can supply positions without loading the whole queue.
+  if (store.waitlistPositions?.has(enrollment.id)) return store.waitlistPositions.get(enrollment.id);
   const activeWaitlist = store.enrollments
     .filter((entry) => entry.eventId === enrollment.eventId && entry.status === 'WAITLISTED')
     .sort((left, right) => {
@@ -127,9 +129,10 @@ export function listMyEvents(store, userId, tab, page, now = new Date()) {
   if (!TABS.has(tab)) throw new TypeError('Invalid tab');
   if (!Number.isInteger(page) || page < 1) throw new TypeError('Invalid page');
 
+  const eventIndex = new Map(store.events.map((event) => [event.id, event]));
   const matches = store.enrollments
     .filter((entry) => entry.userId === userId)
-    .map((enrollment) => ({ enrollment, event: getEvent(store, enrollment) }))
+    .map((enrollment) => ({ enrollment, event: eventIndex.get(enrollment.eventId) }))
     .filter(({ event }) => Boolean(event))
     .filter(({ enrollment, event }) => tabFor(enrollment, event, now) === tab);
 

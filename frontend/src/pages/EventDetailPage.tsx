@@ -4,6 +4,7 @@ import { ApiError, errorMessage } from '../api/client';
 import { eventsApi } from '../api/endpoints';
 import { useSession } from '../auth/SessionContext';
 import Layout from '../components/Layout';
+import ScheduleTimeline from '../components/ScheduleTimeline';
 import { Avatar, Badge, ConfirmDialog, ErrorBanner, Field, Loading, useLoader } from '../components/ui';
 import { formatKst, formatKstRange } from '../lib/format';
 import { AVAILABILITY_LABELS, CATEGORY_LABELS, ENROLLMENT_LABELS, MODE_LABELS, languageText, seatsText } from '../lib/labels';
@@ -145,7 +146,10 @@ function RegistrationForm({ event, defaultVisibility, onDone }: { event: EventDe
         onConfirm={() => submit(true)}
       >
         <p>This event overlaps with events you are registered for:</p>
-        <ul>{conflicts?.map((c) => <li key={c.eventId}><strong>{c.title}</strong> — {formatKstRange(c.startAt, c.endAt)}</li>)}</ul>
+        {conflicts && <ScheduleTimeline focusId={event.id} events={[
+          { id: event.id, title: event.title, startAt: event.startAt, endAt: event.endAt },
+          ...conflicts.map((c) => ({ id: c.eventId, title: c.title, startAt: c.startAt, endAt: c.endAt })),
+        ]} />}
         <p>You can still continue. Overlaps are a warning, not a restriction.</p>
       </ConfirmDialog>
     </form>

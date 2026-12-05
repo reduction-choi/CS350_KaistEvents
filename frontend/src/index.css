@@ -240,3 +240,18 @@ th { background: var(--bg); white-space: nowrap; }
   .discover, .detail-layout { grid-template-columns: minmax(0, 1fr); }
 }
 .danger-zone { border-color: #f0a9a3; }
+
+/* Schedule conflict visualization: text labels plus patterned overlap segments. */
+.schedule-panel { margin-bottom: 1rem; }
+.schedule-timeline { margin: .75rem 0; min-width: 0; overflow-wrap: anywhere; }
+.schedule-axis { display: flex; justify-content: space-between; gap: .75rem; }
+.schedule-axis span:last-child { text-align: right; }
+.schedule-rows { list-style: none; padding: 0; margin: .75rem 0; display: grid; gap: .75rem; }
+.schedule-row { display: grid; gap: .25rem; min-width: 0; }
+.schedule-track { position: relative; height: 1.1rem; border: 1px solid #94a3b8; border-radius: .25rem; background: #f1f5f9; }
+.schedule-bar { position: absolute; top: 0; bottom: 0; background: #24558b; border-radius: .15rem; }
+.schedule-bar-new { background: #0f766e; }
+.schedule-overlap { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, #991b1b 0 4px, #fff 4px 6px); }
+.schedule-conflicts { margin-top: .75rem; }
+.schedule-conflicts summary { cursor: pointer; font-weight: 600; }
+.schedule-conflicts li { margin: .4rem 0; }

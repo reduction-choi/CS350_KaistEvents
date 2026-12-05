@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import Layout from '../components/Layout';
+import ScheduleTimeline from '../components/ScheduleTimeline';
 import { ConfirmDialog } from '../components/ui';
 import { myEventsService } from '../services/myEventsService';
 import type { EnrollmentVisibility, MyEventsPage as MyEventsResult, MyEventsTab, MyEventItem } from '../types';
@@ -89,6 +90,7 @@ function EventSummary({ item, tab }: { item: MyEventItem; tab: MyEventsTab }) {
 
 function MyEventsList() {
   const [tab, setTab] = useState<MyEventsTab>('upcoming');
+  const [showSchedule, setShowSchedule] = useState(false);
   const [page, setPage] = useState(1);
   const [result, setResult] = useState<MyEventsResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -165,6 +167,20 @@ function MyEventsList() {
           )}
           {!loading && !error && result && result.items.length > 0 && (
             <>
+              {tab === 'upcoming' && (
+                <section className="card schedule-panel">
+                  <button type="button" className="btn ghost" aria-expanded={showSchedule} aria-controls="my-schedule-view" onClick={() => setShowSchedule((value) => !value)}>
+                    {showSchedule ? 'Hide schedule timeline' : 'Show schedule timeline'}
+                  </button>
+                  <div id="my-schedule-view" hidden={!showSchedule}>
+                    {showSchedule && <>
+                      <h2 className="h-small">Registered events — current page</h2>
+                      <p className="muted small">Only registered events on page {result.page} are included. Waitlisted events and other pages are not checked here. The server still checks your full registered schedule when you register.</p>
+                      <ScheduleTimeline events={result.items.filter((item) => item.status === 'REGISTERED').map((item) => ({ id: item.enrollmentId, title: item.event.title, startAt: item.event.startAt, endAt: item.event.endAt }))} />
+                    </>}
+                  </div>
+                </section>
+              )}
               <div className="my-event-list">
                 {result.items.map((item) => <EventSummary key={item.enrollmentId} item={item} tab={tab} />)}
               </div>
