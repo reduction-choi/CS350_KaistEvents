@@ -42,7 +42,9 @@ function withSeparatePassword(url) {
 export const DATABASE_URL =
   withSeparatePassword(process.env.DATABASE_URL) || urlFromParts() || 'postgresql://postgres:postgres@localhost:5432/kaist_events';
 
-const mode = process.env.NODE_ENV;
+// `npm run dev` means local development unless NODE_ENV is set explicitly. Without this, a
+// fresh terminal would start in production mode and redirect http://localhost to https.
+const mode = process.env.NODE_ENV || (process.env.npm_lifecycle_event === 'dev' ? 'development' : undefined);
 /** 'development' | 'test' | 'production' (anything else is treated as production) */
 export const RUNTIME_MODE = mode === 'development' || mode === 'test' ? mode : 'production';
 export const IS_PRODUCTION = RUNTIME_MODE === 'production';

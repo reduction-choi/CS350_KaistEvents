@@ -311,3 +311,62 @@ export interface AuditRecord {
   metadata: Record<string, unknown> | null;
   createdAt: string;
 }
+
+/* ------------------------------------------------------------ KAIST portal / email feed */
+
+export type FeedSource = 'EMAIL' | 'PORTAL';
+
+export interface FeedItem {
+  id: string;
+  source: FeedSource;
+  title: string;
+  url: string | null;
+  senderName: string | null;
+  senderEmail: string | null;
+  boardName: string | null;
+  department: string | null;
+  recipientCount: number | null;
+  pinned: boolean;
+  postedAt: string | null;
+  fetchedAt: string;
+  attachmentCount: number;
+  snippet?: string | null;
+}
+
+export interface FeedItemDetail extends FeedItem {
+  bodyText: string | null;
+  bodyHtml: string | null;
+  attachments: Array<{ name: string | null; size: number | null; mimeType: string | null }>;
+}
+
+export interface FeedPage extends Paged<FeedItem> { filtersApplied: boolean }
+
+export interface FeedPreferences { includeKeywords: string[]; excludeKeywords: string[] }
+
+export interface SyncRun {
+  id: string;
+  source: FeedSource;
+  trigger: 'MANUAL' | 'SCHEDULED';
+  status: 'RUNNING' | 'SUCCESS' | 'FAILED';
+  startedBy: string | null;
+  scanned: number;
+  added: number;
+  blocked: number;
+  error: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface SyncStatus {
+  configured: boolean;
+  scheduleEnabled: boolean;
+  nextScheduledAt: string | null;
+  running: boolean;
+  itemCounts: Partial<Record<FeedSource, { count: number; lastFetchedAt: string | null }>>;
+  runs: SyncRun[];
+}
+
+export interface Blocklist {
+  builtIn: string | null;
+  items: Array<{ id: string; pattern: string; note: string | null; createdBy: string | null; createdAt: string }>;
+}

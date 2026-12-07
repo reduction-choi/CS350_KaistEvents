@@ -307,3 +307,76 @@ ALTER TABLE audit_records          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ(3);
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_status_check;
 ALTER TABLE users ADD CONSTRAINT users_status_check CHECK (status IN ('ACTIVE','SUSPENDED','DELETED'));
+
+-- ============================================================ KAIST portal / email feed
+-- Items fetched from the KAIST portal notice board and the KAIST (Dooray) mailbox.
+-- Email recipients are NOT stored (only their count) because lists contain other students.
+CREATE TABLE IF NOT EXISTS external_items (
+  id               VARCHAR(36) COLLATE "C" PRIMARY KEY,
+  source           VARCHAR(10)  NOT NULL CHECK (source IN ('EMAIL','PORTAL')),
+  external_id      VARCHAR(100) NOT NULL,
+  title            VARCHAR(500) NOT NULL,
+  body_text        TEXT,
+  body_html        TEXT,
+  url              VARCHAR(500),
+  sender_name      VARCHAR(200),
+  sender_email     VARCHAR(254),
+  board_name       VARCHAR(200),
+  department       VARCHAR(200),
+  recipient_count  INT,
+  attachments      JSONB,
+  pinned           SMALLINT     NOT NULL DEFAULT 0,
+  posted_at        TIMESTAMPTZ(3),
+  fetched_at       TIMESTAMPTZ(3) NOT NULL,
+  UNIQUE (source, external_id)
+);
+CREATE INDEX IF NOT EXISTS ix_external_feed ON external_items (posted_at DESC, id);
+
+-- ids of mails that matched the blocklist (or items an Admin removed): id only, no content
+CREATE TABLE IF NOT EXISTS external_skipped (
+  source       VARCHAR(10)  NOT NULL,
+  external_id  VARCHAR(100) NOT NULL,
+  reason       VARCHAR(20)  NOT NULL,
+  created_at   TIMESTAMPTZ(3) NOT NULL,
+  PRIMARY KEY (source, external_id)
+);
+
+CREATE TABLE IF NOT EXISTS external_sync_runs (
+  id             VARCHAR(36) COLLATE "C" PRIMARY KEY,
+  source         VARCHAR(10)  NOT NULL CHECK (source IN ('EMAIL','PORTAL')),
+  trigger_kind   VARCHAR(10)  NOT NULL CHECK (trigger_kind IN ('MANUAL','SCHEDULED')),
+  status         VARCHAR(10)  NOT NULL CHECK (status IN ('RUNNING','SUCCESS','FAILED')),
+  started_by     VARCHAR(36) COLLATE "C",
+  scanned_count  INT NOT NULL DEFAULT 0,
+  new_count      INT NOT NULL DEFAULT 0,
+  blocked_count  INT NOT NULL DEFAULT 0,
+  error          VARCHAR(1000),
+  started_at     TIMESTAMPTZ(3) NOT NULL,
+  finished_at    TIMESTAMPTZ(3)
+);
+CREATE INDEX IF NOT EXISTS ix_sync_runs ON external_sync_runs (started_at DESC);
+
+-- Admin-editable email blocklist: a mail whose sender or any recipient (name or address)
+-- contains a pattern (case-insensitive) is never stored.
+CREATE TABLE IF NOT EXISTS email_blocklist (
+  id          VARCHAR(36) COLLATE "C" PRIMARY KEY,
+  pattern     VARCHAR(254) NOT NULL,
+  note        VARCHAR(300),
+  created_by  VARCHAR(36) COLLATE "C",
+  created_at  TIMESTAMPTZ(3) NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_email_blocklist ON email_blocklist (LOWER(pattern));
+
+-- Per-user keyword whitelist / blacklist for the KAIST feed
+CREATE TABLE IF NOT EXISTS feed_preferences (
+  user_id           VARCHAR(36) COLLATE "C" PRIMARY KEY REFERENCES users(id),
+  include_keywords  JSONB NOT NULL DEFAULT '[]',
+  exclude_keywords  JSONB NOT NULL DEFAULT '[]',
+  updated_at        TIMESTAMPTZ(3) NOT NULL
+);
+
+ALTER TABLE external_items     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE external_skipped   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE external_sync_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE email_blocklist    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE feed_preferences   ENABLE ROW LEVEL SECURITY;

@@ -12,6 +12,7 @@ import {
   changeVisibilityInDb, getHistoricalEnrollmentFromDb, getMyEventDetailFromDb, listMyEventsFromDb,
 } from '../services/myEventsDbAdapter.js';
 import { CATEGORIES, LANGUAGES, MODES } from '../services/eventCommon.js';
+import * as kaistFeed from '../services/kaistFeedService.js';
 
 /** All routes here require an authenticated active account (mounted after requireAuth). */
 export const studentRoutes = Router();
@@ -100,3 +101,9 @@ studentRoutes.get('/images/:imageId', ah(async (req, res) => {
   res.set('Content-Disposition', 'inline');
   res.send(image.data);
 }));
+
+// ---- KAIST portal notices + KAIST email feed (read-only for students)
+studentRoutes.get('/kaist-feed', ah(async (req, res) => res.json(await kaistFeed.listFeed(req.user, req.query))));
+studentRoutes.get('/kaist-feed/preferences', ah(async (req, res) => res.json(await kaistFeed.getPreferences(req.user))));
+studentRoutes.put('/kaist-feed/preferences', ah(async (req, res) => res.json(await kaistFeed.savePreferences(req.user, req.body))));
+studentRoutes.get('/kaist-feed/:itemId', ah(async (req, res) => res.json(await kaistFeed.getItem(req.params.itemId))));

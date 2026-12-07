@@ -90,6 +90,7 @@ export default function DiscoverPage() {
   return (
     <Layout>
       <h1>Discover events</h1>
+      <p className="muted small">KAIST Events listings you can register for here. Announcements from the KAIST portal and KAIST email are under <Link to="/notices">KAIST Notices</Link>.</p>
       <div className="discover">
         <form className="card filters" onSubmit={apply} aria-label="Event filters">
           <h2 className="h-small">Filters</h2>

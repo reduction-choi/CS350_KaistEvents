@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import { ah } from '../lib/errors.js';
+import { ah, HttpError } from '../lib/errors.js';
+import * as kaistFeed from '../services/kaistFeedService.js';
 import { requireAdmin, requireFreshAuth } from '../middleware/auth.js';
 import * as host from '../services/hostEventService.js';
 import * as orgs from '../services/organizationService.js';
@@ -81,3 +82,16 @@ adminRoutes.post('/email-jobs/:jobId/retry', ah(async (req, res) => {
 
 // audit (REQ-ADMIN-16): read-only, no edit/delete endpoints exist
 adminRoutes.get('/audit', ah(async (req, res) => res.json(await searchAudit(req.query))));
+
+// KAIST portal / email sync (Admin manual update, status, blocklist)
+adminRoutes.get('/kaist-sync', ah(async (_req, res) => res.json(await kaistFeed.syncStatus())));
+adminRoutes.post('/kaist-sync/:source', ah(async (req, res) => {
+  const map = { email: ['email'], portal: ['portal'], all: ['email', 'portal'] };
+  const sources = map[req.params.source];
+  if (!sources) throw new HttpError(404, 'NOT_FOUND', 'Unknown source.');
+  res.status(202).json(await kaistFeed.startSync({ sources, trigger: 'MANUAL', actorId: req.user.id }));
+}));
+adminRoutes.get('/email-blocklist', ah(async (_req, res) => res.json(await kaistFeed.listBlocklist())));
+adminRoutes.post('/email-blocklist', ah(async (req, res) => res.status(201).json(await kaistFeed.addBlockPattern(req.user, req.body))));
+adminRoutes.delete('/email-blocklist/:id', ah(async (req, res) => res.json(await kaistFeed.removeBlockPattern(req.user, req.params.id))));
+adminRoutes.delete('/kaist-feed/:itemId', ah(async (req, res) => res.json(await kaistFeed.removeItem(req.user, req.params.itemId))));

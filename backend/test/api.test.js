@@ -747,6 +747,97 @@ describe('KAIST Events API (PostgreSQL)', { skip }, () => {
     if (admins === 1) assert.equal((await call(admin, 'DELETE', '/auth/me', { password: PASSWORD, confirm: true })).status, 403);
   });
 
+  test('KAIST feed: blocklist, incremental known ids, keyword filters and admin controls', async () => {
+    const { setCrawler } = await import('../src/services/kaistCrawler.js');
+    const feed = await import('../src/services/kaistFeedService.js');
+    const saved = Object.fromEntries(['KAIST_ID', 'KAIST_PASSWORD', 'OTP_EMAIL', 'OTP_EMAIL_PASSWORD'].map((k) => [k, process.env[k]]));
+    Object.assign(process.env, { KAIST_ID: 'crawler', KAIST_PASSWORD: 'x', OTP_EMAIL: 'x@naver.com', OTP_EMAIL_PASSWORD: 'x' });
+    const mail = (id, subject, people) => ({
+      id, subject, from: { name: 'Office', email: 'office@kaist.ac.kr' }, to: [{ name: 'All students', email: 'all@kaist.ac.kr' }], cc: [],
+      receivedAt: '2027-03-01T10:00:00+09:00', body_text: `${subject} body`, body_html: `<p>${subject}</p>`, attachments: [{ name: 'a.pdf', size: 10 }],
+      ...people,
+    });
+    const requests = [];
+    setCrawler(async (request) => {
+      requests.push(request);
+      return {
+        ok: true,
+        errors: {},
+        results: {
+          email: {
+            scanned: 4,
+            items: [
+              mail('m1', 'Library seminar notice', {}),
+              mail('m2', 'Personal reply', { to: [{ name: 'Me', email: 'crawler@kaist.ac.kr' }] }),
+              mail('m3', 'Lab meeting', { cc: [{ name: 'Members Plrg', email: 'lab@kaist.ac.kr' }] }),
+              mail('m4', 'Career fair', {}),
+            ],
+          },
+          portal: {
+            scanned: 2,
+            items: [
+              { id: 'p1', title: 'Scholarship notice', boardName: 'Notices', url: 'https://portal.kaist.ac.kr/x#p1', postedAt: '2027-03-02T09:00:00+09:00' },
+              { id: 'p2', title: 'Dorm maintenance', boardName: 'Notices', url: 'https://portal.kaist.ac.kr/x#p2', postedAt: '2027-03-02T08:00:00+09:00' },
+            ],
+          },
+        },
+      };
+    });
+    try {
+      const student = await makeUser({ name: 'Feed Reader' });
+      assert.equal((await call(student, 'POST', '/admin/kaist-sync/email')).status, 403, 'students cannot trigger');
+      assert.equal((await call(admin, 'POST', '/admin/email-blocklist', { pattern: 'Members Plrg' })).status, 201);
+
+      const start = await call(admin, 'POST', '/admin/kaist-sync/all');
+      assert.equal(start.status, 202, JSON.stringify(start.body));
+      assert.equal((await call(admin, 'POST', '/admin/kaist-sync/portal')).status, 409, 'one sync at a time');
+      await feed.waitForSync();
+      const status = await call(admin, 'GET', '/admin/kaist-sync');
+      const emailRun = status.body.runs.find((r) => r.source === 'EMAIL');
+      assert.equal(emailRun.status, 'SUCCESS');
+      assert.equal(emailRun.added, 2);
+      assert.equal(emailRun.blocked, 2, 'own address and Members Plrg are not stored');
+      assert.deepEqual(requests[0].email, { knownIds: [], maxNew: 50 }, 'first run is capped');
+
+      const stored = await mods.db.q(`SELECT external_id FROM external_items WHERE source = 'EMAIL' ORDER BY external_id`);
+      assert.deepEqual(stored.map((r) => r.external_id), ['m1', 'm4']);
+      const skipped = await mods.db.q(`SELECT external_id FROM external_skipped WHERE source = 'EMAIL' ORDER BY external_id`);
+      assert.deepEqual(skipped.map((r) => r.external_id), ['m2', 'm3'], 'blocked mails keep only their id');
+
+      // second run passes known ids (including blocked ones) so only new items are fetched
+      await call(admin, 'POST', '/admin/kaist-sync/email');
+      await feed.waitForSync();
+      assert.deepEqual([...requests[1].email.knownIds].sort(), ['m1', 'm2', 'm3', 'm4']);
+      assert.equal(requests[1].email.maxNew, 200);
+
+      let list = await call(student, 'GET', '/kaist-feed');
+      assert.equal(list.body.total, 4);
+      assert.equal((await call(student, 'GET', '/kaist-feed?source=PORTAL')).body.total, 2);
+      assert.equal((await call(student, 'PUT', '/kaist-feed/preferences', { includeKeywords: ['seminar', 'Scholarship'] })).status, 200);
+      list = await call(student, 'GET', '/kaist-feed');
+      assert.deepEqual(list.body.items.map((i) => i.title).sort(), ['Library seminar notice', 'Scholarship notice']);
+      assert.equal(list.body.filtersApplied, true);
+      await call(student, 'PUT', '/kaist-feed/preferences', { excludeKeywords: ['library'] });
+      list = await call(student, 'GET', '/kaist-feed');
+      assert.deepEqual(list.body.items.map((i) => i.title), ['Scholarship notice']);
+      assert.equal((await call(student, 'GET', '/kaist-feed?all=true')).body.total, 4, 'all=true ignores my filters');
+      const other = await makeUser({ name: 'Other Reader' });
+      assert.equal((await call(other, 'GET', '/kaist-feed')).body.total, 4, 'filters are per user');
+
+      const emailItem = (await call(student, 'GET', '/kaist-feed?all=true&source=EMAIL')).body.items[0];
+      const detail = await call(student, 'GET', `/kaist-feed/${emailItem.id}`);
+      assert.match(detail.body.bodyHtml, /<p>/);
+      assert.equal(detail.body.recipientCount, 1);
+      assert.equal(detail.body.to, undefined, 'recipient addresses are never returned');
+
+      assert.equal((await call(admin, 'DELETE', `/admin/kaist-feed/${emailItem.id}`)).status, 200);
+      assert.equal((await call(student, 'GET', `/kaist-feed/${emailItem.id}`)).status, 404);
+    } finally {
+      setCrawler(null);
+      for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    }
+  });
+
   test('AT-20: announcement preview, confirm and idempotent retry', async () => {
     const preview = await call(admin, 'POST', '/admin/announcements/preview', { subject: 'Hello', body: 'World' });
     assert.equal(preview.status, 200);

@@ -1,0 +1,4 @@
+# Python packages for src/kaist_sync.py and src/connection.py (KAIST portal / email crawler).
+# Keep playwright in sync with the Docker base image tag (mcr.microsoft.com/playwright/python:v1.48.0-jammy).
+playwright==1.48.0
+python-dotenv==0.20.0

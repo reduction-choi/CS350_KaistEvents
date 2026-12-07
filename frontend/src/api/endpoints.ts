@@ -1,5 +1,6 @@
 import { api, request } from './client';
 import type {
+  Blocklist, FeedItemDetail, FeedPage, FeedPreferences, SyncStatus,
   AdminAssignment, AdminEventRow, AdminUser, Application, AuditRecord, EditorEvent, EmailJob, EventCard,
   EventDetail, EventTombstone, FriendRequest, HostEventRow, Me, Organization, OwnEnrollment, Paged,
   ParticipantsPage, PersonCard, Profile, UserSearchItem, Visibility, Assignment,
@@ -123,4 +124,20 @@ export const adminApi = {
   emailJobs: (status: string, page: number) => api.get<Paged<EmailJob>>('/admin/email-jobs', { status, page }),
   retryEmail: (id: string) => api.post(`/admin/email-jobs/${id}/retry`),
   audit: (query: Record<string, string | number>) => api.get<Paged<AuditRecord>>('/admin/audit', query),
+};
+
+export const feedApi = {
+  list: (query: { source?: string; q?: string; all?: boolean; page?: number }) => api.get<FeedPage>('/kaist-feed', query),
+  get: (id: string) => api.get<FeedItemDetail>(`/kaist-feed/${id}`),
+  preferences: () => api.get<FeedPreferences>('/kaist-feed/preferences'),
+  savePreferences: (body: Partial<FeedPreferences>) => api.put<FeedPreferences>('/kaist-feed/preferences', body),
+};
+
+export const kaistSyncApi = {
+  status: () => api.get<SyncStatus>('/admin/kaist-sync'),
+  start: (source: 'email' | 'portal' | 'all') => api.post<{ runs: Record<string, string> }>(`/admin/kaist-sync/${source}`),
+  blocklist: () => api.get<Blocklist>('/admin/email-blocklist'),
+  addBlock: (pattern: string, note: string) => api.post<{ id: string; removedItems: number }>('/admin/email-blocklist', { pattern, note }),
+  removeBlock: (id: string) => api.del(`/admin/email-blocklist/${id}`),
+  removeItem: (id: string) => api.del(`/admin/kaist-feed/${id}`),
 };

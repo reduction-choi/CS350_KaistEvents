@@ -1,0 +1,9 @@
+node_modules
+.env
+.env.*
+!.env.example
+mail
+kaist_debug
+test
+src/__pycache__
+**/*.pyc

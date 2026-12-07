@@ -10,7 +10,7 @@ KAIST 구성원을 위한 행사 게시·탐색·신청·이메일 알림 웹 �
 | 이메일 | SMTP (Gmail 등). 미설정 시 개발용 가상 메일함 |
 | 인증 | HttpOnly 쿠키 세션, 비밀번호 scrypt 해시 |
 
-목차: [1. 처음 설정](#1-처음-설정) · [2. 실행](#2-실행) · [3. 계정 만들기](#3-계정-만들기) · [4. 테스트·빌드](#4-테스트빌드) · [5. 파일 구조](#5-파일-구조) · [6. 백엔드 API](#6-백엔드-api-요청-방식) · [7. 동작 메모](#7-주요-동작-메모-srs-대응) · [8. 기존 코드 정리](#8-기존-코드-정리-삭제-후보)
+목차: [1. 처음 설정](#1-처음-설정) · [2. 실행](#2-실행) · [3. 계정 만들기](#3-계정-만들기) · [4. 테스트·빌드](#4-테스트빌드) · [5. 파일 구조](#5-파일-구조) · [6. 백엔드 API](#6-백엔드-api-요청-방식) · [7. 동작 메모](#7-주요-동작-메모-srs-대응) · [8. KAIST 포털·이메일 수집](#8-kaist-포털-공지이메일-수집) · [9. 기존 코드 정리](#9-기존-코드-정리-삭제-후보)
 
 ---
 
@@ -88,6 +88,10 @@ SMTP_PASSWORD=<Google 앱 비밀번호 16자리>
 | `DB_HOST` / `DB_PORT` / `DB_USER` / `DB_PASSWORD` / `DB_NAME` | – | `DATABASE_URL` 대신 나눠서 지정 |
 | `FORCE_HTTPS` | production에서 켜짐 | `false`면 HTTPS 리다이렉트 끔 |
 | `LIFECYCLE_INTERVAL_MS` / `EMAIL_INTERVAL_MS` | `30000` / `10000` | 스케줄러 주기 |
+| `KAIST_ID` / `KAIST_PASSWORD` / `OTP_EMAIL` / `OTP_EMAIL_PASSWORD` | – | KAIST 포털·이메일 수집용 계정 (8장 참고) |
+| `KAIST_SYNC_SCHEDULE` | production에서 `on` | 매일 00:00 KST 자동 수집 (`on`/`off`) |
+| `KAIST_SYNC_FIRST_RUN_MAX` / `KAIST_SYNC_MAX_PER_RUN` | `50` / `200` | 첫 수집 / 이후 1회 최대 건수 |
+| `KAIST_PYTHON` | Windows `python`, 그 외 `python3` | 크롤러 실행 파이썬 |
 | frontend `VITE_API_BASE_URL` | `/api` | 프런트가 호출할 API 경로 |
 
 우선순위: 터미널에서 설정한 환경 변수 > `backend/.env` > `backend/src/config.js` 기본값.
@@ -210,8 +214,10 @@ kaist-events/
 │  │  │  └─ myEventsDbAdapter.js   # 기존 myEventsService를 DB 데이터로 재사용
 │  │  ├─ scripts/                  # initDb, createAdmin, seedDemo, sendTestMail
 │  │  ├─ myEventsService.js        # (기존) My Events 로직 — 새 백엔드가 재사용
-│  │  ├─ myEventsStore.js, index.js           # (기존) 메모리 기반 구 서버 — 8장 참고
-│  │  └─ connection.py, debug.py   # (기존) KAIST 메일 크롤러 — 8장 참고
+│  │  ├─ myEventsStore.js, index.js           # (기존) 메모리 기반 구 서버 — 9장 참고
+│  │  ├─ kaist_sync.py             # KAIST 포털 공지 + 이메일 수집 (connection.py의 SSO 로그인 재사용)
+│  │  ├─ connection.py             # (기존) KAIST SSO 로그인 + Dooray 메일 함수
+│  │  └─ debug.py                  # (기존) 크롤러 디버깅 도구
 │  └─ test/
 │     ├─ api.test.js               # PostgreSQL 통합 테스트 (로컬 DB 전용)
 │     └─ myEvents.test.js          # (기존) My Events 단위 테스트
@@ -244,6 +250,7 @@ kaist-events/
 | `/my-events`, `/my-events/:enrollmentId` | 학생 | 내 신청 이력, 공개 설정, 취소 |
 | `/friends`, `/users/:id` | 학생 | 친구, 다른 사람 프로필 |
 | `/profile`, `/help` | 학생 | 내 프로필·비밀번호·주최자 신청·탈퇴, 도움말 |
+| `/notices`, `/notices/:id` | 학생 | KAIST 포털 공지·이메일 (전체/포털/이메일 탭, 내 키워드 필터) |
 | `/organizer`, `/organizer/events/new`, `/organizer/events/:id/edit`, `/organizer/events/:id/participants` | 주최자 | 대시보드, 에디터, 참가자 목록 |
 | `/admin/:section` | Admin | organizations, applications, assignments, users, events, announcements, email, audit |
 
@@ -417,6 +424,26 @@ curl -b ck.txt -H "X-Requested-With: KAISTEvents" -H "Content-Type: application/
 | GET | `/api/health` | `{ ok: true }` (로그인 불필요) |
 | GET | `/api/dev/outbox?to=` | 개발 모드 + SMTP 미설정일 때 가상 메일함 내용 |
 
+### 6-10. KAIST 포털 공지·이메일 피드
+
+학생 (로그인 필요):
+
+| Method | Path | Query / Body | 비고 |
+|---|---|---|---|
+| GET | `/kaist-feed` | `source=PORTAL\|EMAIL, q, all=true, page` | 최신순 20개. 내 키워드 필터 적용 (`all=true`면 무시). `filtersApplied` 포함 |
+| GET | `/kaist-feed/:id` | – | 상세 (이메일 본문 `bodyHtml`/`bodyText`, 첨부 이름·크기) |
+| GET · PUT | `/kaist-feed/preferences` | `{ includeKeywords: [], excludeKeywords: [] }` | 화이트리스트 / 블랙리스트 (각 30개, 50자 이하) |
+
+Admin:
+
+| Method | Path | Body | 비고 |
+|---|---|---|---|
+| GET | `/admin/kaist-sync` | – | 설정 여부, 다음 자동 실행 시각, 실행 중 여부, 최근 실행 20건 |
+| POST | `/admin/kaist-sync/email` · `/portal` · `/all` | – | `202` — 백그라운드 실행. 실행 중이면 `409 SYNC_RUNNING` |
+| GET · POST | `/admin/email-blocklist` | POST `{ pattern, note? }` | 추가 시 이미 저장된 해당 발신자 메일도 삭제 |
+| DELETE | `/admin/email-blocklist/:id` | – | |
+| DELETE | `/admin/kaist-feed/:id` | – | 항목 삭제 (다시 수집되지 않음) |
+
 ---
 
 ## 7. 주요 동작 메모 (SRS 대응)
@@ -432,13 +459,53 @@ curl -b ck.txt -H "X-Requested-With: KAISTEvents" -H "Content-Type: application/
 
 ---
 
-## 8. 기존 코드 정리 (삭제 후보)
+## 8. KAIST 포털 공지·이메일 수집
+
+### 동작
+- **수집 대상**: KAIST 포털 "공지 모아보기"(https://portal.kaist.ac.kr/kaist/portal/board/ntc/0)의 공지 제목·게시판·작성 부서·링크, KAIST 메일(Dooray) 받은편지함의 메일(제목, 발신자, 받은 시각, 본문, 첨부 이름·크기).
+- **방식**: `backend/src/kaist_sync.py`가 기존 `connection.py`의 SSO 로그인(외부 메일 2차 인증 포함)으로 **한 번 로그인**한 뒤 메일 API와 포털 공지 API를 호출합니다. 포털은 같은 SSO 세션으로 추가 인증 없이 들어갑니다.
+- **새 항목만**: 이미 저장한 항목이 나오면 멈추므로, 가져오는 개수는 직전 수집 이후 새로 온 개수입니다(첫 수집은 최근 50건, 이후 1회 최대 200건).
+- **언제**: Admin → **KAIST sync**의 `Update KAIST Email` / `Update KAIST Portal` 버튼(즉시, 백그라운드 1~2분), 그리고 **매일 00:00 KST** 자동. 서버가 00시에 잠들어 있었다면(Render 무료 플랜) 깨어나는 즉시 그날 수집을 합니다. 한 번에 하나의 수집만 실행됩니다.
+- **저장하지 않는 메일(블랙리스트)**: 발신자 또는 수신자(이름·주소)에 패턴이 포함된 메일은 저장하지 않고 ID만 기록합니다. 크롤링 계정 본인 주소(`KAIST_ID@kaist.ac.kr`)는 항상 차단되며, 나머지는 Admin 화면에서 추가·삭제합니다.
+- **개인정보**: 수신자 목록은 저장하지 않고 인원수만 저장합니다. 첨부파일은 내려받지 않습니다. 이메일 HTML은 스크립트가 실행되지 않는 sandbox iframe으로 보여 줍니다.
+- **사용자 화면**: 상단 **KAIST Notices** 탭(전체·포털·이메일). KAIST Events 자체 행사(Discover)와 분리되어 있고, 각자 포함·제외 키워드로 필터링할 수 있습니다.
+
+### 설정
+`backend/.env`(로컬) 또는 Render 환경 변수에 기존 크롤러와 같은 이름으로 넣습니다.
+
+```ini
+KAIST_ID=<KAIST 아이디>
+KAIST_PASSWORD=<KAIST 비밀번호>
+OTP_EMAIL=<SSO 2차 인증용 외부 메일 (naver.com / gmail.com)>
+OTP_EMAIL_PASSWORD=<그 메일의 IMAP 앱 비밀번호>
+```
+
+- 로컬 실행에는 Python 3.8+와 `pip install -r backend/requirements.txt`, `python -m playwright install chromium`이 필요합니다. 로컬 개발 서버는 자동 수집이 꺼져 있습니다(`KAIST_SYNC_SCHEDULE=on`으로 켬). 버튼으로 수동 수집은 가능합니다.
+- 수집할 때마다 KAIST SSO 로그인과 2차 인증이 일어나므로 OTP 메일함에 인증번호·로그인 알림 메일이 옵니다(크롤러가 읽음 처리).
+
+### Render 배포 (Docker 필요)
+Render의 기본 Node 환경에는 Python·Chromium이 없어 크롤러가 실행되지 않습니다. `backend/Dockerfile`로 배포하세요.
+
+| 항목 | 값 |
+|---|---|
+| Runtime / Language | **Docker** |
+| Root Directory | `backend` |
+| Dockerfile Path | `./Dockerfile` |
+| Health Check Path | `/api/health` |
+
+- 기존 Node 서비스의 런타임을 바꿀 수 없으면 Docker 런타임으로 새 Web Service를 만들고 같은 환경 변수를 옮기세요(`NODE_VERSION`은 불필요).
+- Render 무료 인스턴스(512MB)는 Chromium 실행에 빠듯해 메모리 부족으로 재시작될 수 있습니다. 실행 기록에 "Interrupted (server restarted)"가 반복되면 상위 인스턴스가 필요합니다.
+- KAIST SSO가 해외 서버(Render 리전)에서의 로그인을 막는다면 수집이 실패하며, 실행 기록의 Error 칸에 이유가 표시됩니다.
+
+---
+
+## 9. 기존 코드 정리 (삭제 후보)
 
 새 앱에서 쓰지 않는 기존 파일들입니다. 요청에 따라 지우지 않고 남겨 두었습니다.
 
 | 파일 | 이유 |
 |---|---|
-| `backend/src/connection.py`, `debug.py`, `backend/kaist_debug/`, `backend/mail/`, `.env`의 KAIST·OTP 계정 항목 | KAIST 메일 크롤러. SRS가 포털·메일함 연동과 SSO를 범위 밖으로 명시해 새 API와 연결하지 않음. `.env`에 실제 계정 비밀번호가 있으니 정리 권장 |
+| `backend/kaist_debug/`, `backend/mail/` | 예전 크롤러가 남긴 디버그 화면과 메일 저장본(개인 메일 포함). 새 수집 기능은 DB에 저장하므로 필요 없음 (git에는 올라가지 않음) |
 | `backend/src/index.js`, `myEventsStore.js` | 메모리 기반 구 서버(`npm run legacy:start`). `test/myEvents.test.js`가 사용하므로 함께 정리. `myEventsService.js`가 `myEventsStore.js`의 `isActiveEnrollment`를 쓰므로 그 함수는 옮겨야 함 |
 | `frontend/src/context/AuthContext.tsx`, `components/Header.tsx`, `components/ProtectedRoute.tsx` | `auth/SessionContext`, `components/Layout`, `RequireAuth`로 대체 |
 | `frontend/src/pages/loginpage.tsx`, `registerpage.tsx`, `eventpage.tsx`, `adminpage.tsx` | `pages/auth/*`, `DiscoverPage`, `admin/AdminPage`로 대체 |

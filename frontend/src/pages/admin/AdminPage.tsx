@@ -1,7 +1,7 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, NavLink, useParams } from 'react-router-dom';
 import { errorMessage } from '../../api/client';
-import { adminApi } from '../../api/endpoints';
+import { adminApi, kaistSyncApi } from '../../api/endpoints';
 import Layout from '../../components/Layout';
 import { Badge, ConfirmDialog, DateInput, ErrorBanner, Field, Loading, Pagination, fieldError, useLoader, useReauth } from '../../components/ui';
 import { formatKst } from '../../lib/format';
@@ -10,7 +10,7 @@ import type { AdminEventRow, Organization } from '../../types/api';
 
 const SECTIONS = [
   ['organizations', 'Organizations'], ['applications', 'Organizer requests'], ['assignments', 'Assignments'], ['users', 'Users'],
-  ['events', 'Events'], ['announcements', 'Announcements'], ['email', 'Email dispatch'], ['audit', 'Audit records'],
+  ['events', 'Events'], ['announcements', 'Announcements'], ['email', 'Email dispatch'], ['kaist', 'KAIST sync'], ['audit', 'Audit records'],
 ] as const;
 
 /** Reason + confirmation dialog used by destructive admin actions (SRS 3.1.8). */
@@ -422,12 +422,132 @@ function Audit() {
   );
 }
 
+/* ------------------------------------------------------------ KAIST portal / email sync */
+
+const SOURCE_NAME = { EMAIL: 'KAIST Email', PORTAL: 'KAIST Portal' } as const;
+
+function KaistSync() {
+  const status = useLoader(() => kaistSyncApi.status(), []);
+  const blocklist = useLoader(() => kaistSyncApi.blocklist(), []);
+  const [actionError, setActionError] = useState<unknown>(null);
+  const [message, setMessage] = useState('');
+  const [pattern, setPattern] = useState('');
+  const [note, setNote] = useState('');
+  const [blockError, setBlockError] = useState<unknown>(null);
+  const running = Boolean(status.data?.running || status.data?.runs.some((r) => r.status === 'RUNNING'));
+
+  // refresh every 5 s while an update is running (login + 2FA takes a minute or two)
+  useEffect(() => {
+    if (!running) return undefined;
+    const timer = setInterval(status.reload, 5000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [running]);
+
+  const start = async (source: 'email' | 'portal') => {
+    setActionError(null); setMessage('');
+    try {
+      await kaistSyncApi.start(source);
+      setMessage(`${source === 'email' ? 'KAIST Email' : 'KAIST Portal'} update started. This page refreshes automatically.`);
+      status.reload();
+    } catch (err) { setActionError(err); }
+  };
+
+  return (
+    <div className="stack">
+      <section className="card stack">
+        <h2 className="h-small">Manual update</h2>
+        <p className="small">
+          Logs in to KAIST SSO with the server's KAIST account (including the email 2-factor code), then collects only the items that
+          arrived since the last update. It runs automatically every day at 00:00 KST{status.data?.nextScheduledAt ? ` (next: ${formatKst(status.data.nextScheduledAt)})` : ''}.
+        </p>
+        {status.data && !status.data.configured && (
+          <p className="notice" role="alert">The KAIST account is not configured on the server. Set KAIST_ID, KAIST_PASSWORD, OTP_EMAIL and OTP_EMAIL_PASSWORD.</p>
+        )}
+        {status.data && status.data.configured && !status.data.scheduleEnabled && (
+          <p className="muted small">The daily 00:00 update is off on this server (it is on in production, or with KAIST_SYNC_SCHEDULE=on).</p>
+        )}
+        <div className="row wrap">
+          <button className="btn primary" type="button" disabled={running || !status.data?.configured} onClick={() => start('email')}>Update KAIST Email</button>
+          <button className="btn primary" type="button" disabled={running || !status.data?.configured} onClick={() => start('portal')}>Update KAIST Portal</button>
+          {running && <span className="muted small" role="status">Updating… (about 1–2 minutes)</span>}
+        </div>
+        {message && <p className="notice" role="status">{message}</p>}
+        {Boolean(actionError) && <p className="error" role="alert">{errorMessage(actionError)}</p>}
+        {status.data && (
+          <p className="muted small">
+            Stored: {status.data.itemCounts.PORTAL?.count ?? 0} portal notices · {status.data.itemCounts.EMAIL?.count ?? 0} emails · <Link to="/notices">view as a student</Link>
+          </p>
+        )}
+        <ErrorBanner error={status.error} onRetry={status.reload} />
+        <div className="table-wrap" role="region" aria-label="Update history" tabIndex={0}>
+          <table>
+            <thead><tr><th scope="col">Started</th><th scope="col">Source</th><th scope="col">Trigger</th><th scope="col">Status</th><th scope="col">New</th><th scope="col">Blocked</th><th scope="col">Checked</th><th scope="col">Error</th></tr></thead>
+            <tbody>
+              {status.data?.runs.length === 0 && <tr><td colSpan={8} className="muted">No updates yet.</td></tr>}
+              {status.data?.runs.map((r) => (
+                <tr key={r.id}>
+                  <td>{formatKst(r.startedAt)}</td>
+                  <td>{SOURCE_NAME[r.source]}</td>
+                  <td>{r.trigger === 'SCHEDULED' ? 'Daily 00:00' : `Manual${r.startedBy ? ` (${r.startedBy})` : ''}`}</td>
+                  <td><Badge tone={r.status === 'SUCCESS' ? 'ok' : r.status === 'RUNNING' ? 'warn' : 'bad'}>{r.status}</Badge></td>
+                  <td>{r.added}</td>
+                  <td>{r.source === 'EMAIL' ? r.blocked : '—'}</td>
+                  <td>{r.scanned}</td>
+                  <td className="small">{r.error ?? '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="card stack">
+        <h2 className="h-small">Email blocklist (never stored)</h2>
+        <p className="small">
+          An email is skipped when its sender or any recipient — name or address — contains one of these (upper/lower case ignored).
+          Only its id is kept so it is not fetched again. Adding a pattern also removes already-stored emails from that sender.
+        </p>
+        <ErrorBanner error={blocklist.error} onRetry={blocklist.reload} />
+        <ul className="people-list">
+          {blocklist.data?.builtIn && (
+            <li><div className="grow"><strong>{blocklist.data.builtIn}</strong><div className="muted small">Always blocked: the crawling account itself (from KAIST_ID)</div></div></li>
+          )}
+          {blocklist.data?.items.map((b) => (
+            <li key={b.id}>
+              <div className="grow"><strong>{b.pattern}</strong>{b.note && <div className="muted small">{b.note}</div>}</div>
+              <span className="muted small">{b.createdBy ?? ''}</span>
+              <button className="btn ghost small-btn danger-text" type="button" onClick={async () => { await kaistSyncApi.removeBlock(b.id); blocklist.reload(); }}>Remove</button>
+            </li>
+          ))}
+        </ul>
+        <form className="filters-inline" noValidate onSubmit={async (e) => {
+          e.preventDefault(); setBlockError(null);
+          try {
+            const result = await kaistSyncApi.addBlock(pattern, note);
+            setPattern(''); setNote(''); blocklist.reload(); status.reload();
+            if (result.removedItems) setMessage(`Pattern added; ${result.removedItems} stored email(s) removed.`);
+          } catch (err) { setBlockError(err); }
+        }}>
+          <Field label="Address or name" required error={fieldError(blockError, 'pattern')}>
+            {(p) => <input {...p} value={pattern} maxLength={254} onChange={(e) => setPattern(e.target.value)} placeholder="e.g. someone@kaist.ac.kr or Members Plrg" />}
+          </Field>
+          <Field label="Note (optional)">
+            {(p) => <input {...p} value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} />}
+          </Field>
+          <button className="btn primary" type="submit" disabled={!pattern.trim()}>Add to blocklist</button>
+        </form>
+      </section>
+    </div>
+  );
+}
+
 /** Administrative workspace (SRS 3.1.8). No reports queue exists (REQ-ADMIN-18). */
 export default function AdminPage() {
   const { section = 'organizations' } = useParams();
   const views: Record<string, ReactNode> = {
     organizations: <Organizations />, applications: <Applications />, assignments: <Assignments />, users: <Users />,
-    events: <Events />, announcements: <Announcements />, email: <EmailJobs />, audit: <Audit />,
+    events: <Events />, announcements: <Announcements />, email: <EmailJobs />, kaist: <KaistSync />, audit: <Audit />,
   };
   return (
     <Layout>

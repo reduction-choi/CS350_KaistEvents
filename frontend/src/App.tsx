@@ -12,6 +12,8 @@ import FriendsPage from './pages/FriendsPage';
 import UserProfilePage from './pages/UserProfilePage';
 import ProfilePage from './pages/ProfilePage';
 import HelpPage from './pages/HelpPage';
+import NoticesPage from './pages/NoticesPage';
+import NoticeDetailPage from './pages/NoticeDetailPage';
 import OrganizerDashboard from './pages/organizer/OrganizerDashboard';
 import EventEditorPage from './pages/organizer/EventEditorPage';
 import ParticipantsPage from './pages/organizer/ParticipantsPage';
@@ -40,6 +42,8 @@ export default function App() {
           <Route path="/users/:userId" element={auth(<UserProfilePage />)} />
           <Route path="/profile" element={auth(<ProfilePage />)} />
           <Route path="/help" element={auth(<HelpPage />)} />
+          <Route path="/notices" element={auth(<NoticesPage />)} />
+          <Route path="/notices/:itemId" element={auth(<NoticeDetailPage />)} />
 
           {/* organizers */}
           <Route path="/organizer" element={organizer(<OrganizerDashboard />)} />

@@ -17,6 +17,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         {me && (
           <nav className="nav" aria-label="Main">
             <NavLink to="/discover">Discover</NavLink>
+            <NavLink to="/notices">KAIST Notices</NavLink>
             <NavLink to="/my-events">My Events</NavLink>
             <NavLink to="/friends">Friends</NavLink>
             <NavLink to="/profile">Profile</NavLink>

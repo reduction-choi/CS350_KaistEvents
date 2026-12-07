@@ -476,7 +476,7 @@ def _sso_login(page: Page) -> None:
 
     # 결과: 2차 인증 페이지 / 바로 SAML 리다이렉트 / 오류 메시지
     try:
-        page.wait_for_url(re.compile(r"second|saml|dooray|device"), timeout=20000)
+        page.wait_for_url(re.compile(r"second|saml|dooray|device"), timeout=20000, wait_until="domcontentloaded")
     except PWTimeout:
         msg = page.locator("#resultMsg").inner_text().strip()
         _dump_debug(page, "login_failed")
@@ -567,7 +567,7 @@ def _handle_device_page(page: Page) -> None:
     print("[info] 새로운 환경 기기 등록 화면 감지 -> '등록' 클릭")
     btn.click()
     try:
-        page.wait_for_url(DONE_URL_RE, timeout=30000)
+        page.wait_for_url(DONE_URL_RE, timeout=30000, wait_until="domcontentloaded")
         return
     except PWTimeout:
         pass
@@ -577,7 +577,7 @@ def _handle_device_page(page: Page) -> None:
     if skip.count() > 0 and skip.first.is_visible():
         print("[warn] 기기 등록이 완료되지 않아 '등록 안함'으로 진행")
         skip.first.click()
-        page.wait_for_url(DONE_URL_RE, timeout=30000)
+        page.wait_for_url(DONE_URL_RE, timeout=30000, wait_until="domcontentloaded")
     else:
         _dump_debug(page, "device_register_failed")
         raise RuntimeError("기기 등록 후 메일로 이동하지 못했습니다. kaist_debug/ 확인.")
@@ -773,7 +773,7 @@ def connect_KAIST(limit: int = 30, keep_open: bool = False, save_dir: Path = MAI
         _sso_login(page)                     # 1
         _second_factor(page, otp_reader)     # 2, 3, 4
         _handle_device_page(page)
-        page.wait_for_url(re.compile(r"dooray"), timeout=60000)
+        page.wait_for_url(re.compile(r"dooray"), timeout=60000, wait_until="domcontentloaded")
         print("[info] Dooray 로그인 완료:", page.url)
         mails = _save_mails(page, limit, Path(save_dir))  # 5
         # 외부 메일함에 쌓이는 인증번호/로그인 알림 메일 읽음 처리 (실패해도 결과에는 영향 없음)

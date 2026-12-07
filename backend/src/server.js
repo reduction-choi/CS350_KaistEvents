@@ -12,6 +12,7 @@ import {
 import { log } from './lib/log.js';
 import { startScheduler } from './services/lifecycleService.js';
 import { getEmailAdapter, processDueEmails } from './services/emailService.js';
+import { markInterruptedRuns, scheduleEnabled, startKaistScheduler } from './services/kaistFeedService.js';
 
 async function main() {
   await migrate();
@@ -28,8 +29,15 @@ async function main() {
     emailMs: EMAIL_INTERVAL_MS,
     processEmails: () => processDueEmails(),
   });
+  // KAIST portal / email feed: close runs cut off by a restart, then the daily 00:00 KST update
+  await markInterruptedRuns();
+  const stopKaist = startKaistScheduler();
+  console.log(scheduleEnabled()
+    ? 'KAIST feed: daily update at 00:00 KST is on'
+    : 'KAIST feed: daily update is off (needs the KAIST_* variables; set KAIST_SYNC_SCHEDULE=on outside production)');
   const shutdown = () => {
     stop();
+    stopKaist();
     server.close(() => closePool().finally(() => process.exit(0)));
   };
   process.on('SIGINT', shutdown);
