@@ -3,3 +3,5 @@ node_modules/
 kaist_debug/
 __pycache__/
 mail/
+.pydeps/
+.pw-browsers/

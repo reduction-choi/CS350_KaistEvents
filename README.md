@@ -495,6 +495,18 @@ Render의 기본 Node 환경에는 Python·Chromium이 없어 크롤러가 실�
 
 - 기존 Node 서비스의 런타임을 바꿀 수 없으면 Docker 런타임으로 새 Web Service를 만들고 같은 환경 변수를 옮기세요(`NODE_VERSION`은 불필요).
 - Render 무료 인스턴스(512MB)는 Chromium 실행에 빠듯해 메모리 부족으로 재시작될 수 있습니다. 실행 기록에 "Interrupted (server restarted)"가 반복되면 상위 인스턴스가 필요합니다.
+#### Docker 없이 (Render 기본 Node 환경)
+빌드할 때 Python 패키지와 Chromium을 프로젝트 폴더 안(`backend/.pydeps`, `backend/.pw-browsers`)에 설치합니다. 크롤러는 이 두 폴더를 자동으로 찾습니다.
+
+| 항목 | 값 |
+|---|---|
+| Root Directory | `backend` |
+| Build Command | `pip install -r requirements.txt --target .pydeps && PYTHONPATH=.pydeps PLAYWRIGHT_BROWSERS_PATH=$PWD/.pw-browsers python3 -m playwright install chromium && npm ci` |
+| Start Command | `npm start` |
+| 환경 변수 | `PYTHON_VERSION=3.12.8` (Python 3.14에서는 playwright 1.48이 쓰는 greenlet 설치가 실패) |
+
+- 실패 시 실행 기록의 Error 끝에 `[python=…; …/.pydeps found|missing; …/.pw-browsers found|missing]`가 표시됩니다. `missing`이면 빌드 명령이 그 폴더를 만들지 못한 것입니다.
+
 - KAIST SSO가 해외 서버(Render 리전)에서의 로그인을 막는다면 수집이 실패하며, 실행 기록의 Error 칸에 이유가 표시됩니다.
 
 ---

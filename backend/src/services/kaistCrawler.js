@@ -1,10 +1,29 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { log } from '../lib/log.js';
 
 const SRC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BACKEND_DIR = path.resolve(SRC_DIR, '..');
 const SCRIPT = path.join(SRC_DIR, 'kaist_sync.py');
+// Render native builds install Python packages / Chromium inside the project (see README 8):
+//   pip install -r requirements.txt --target .pydeps
+//   PLAYWRIGHT_BROWSERS_PATH=$PWD/.pw-browsers python3 -m playwright install chromium
+const PY_DEPS = path.join(BACKEND_DIR, '.pydeps');
+const PW_BROWSERS = path.join(BACKEND_DIR, '.pw-browsers');
+
+/** Environment for the crawler: picks up backend/.pydeps and backend/.pw-browsers when present. */
+function crawlerEnv() {
+  const env = { ...process.env, PYTHONIOENCODING: 'utf-8' };
+  if (existsSync(PY_DEPS)) env.PYTHONPATH = [PY_DEPS, env.PYTHONPATH].filter(Boolean).join(path.delimiter);
+  if (existsSync(PW_BROWSERS)) env.PLAYWRIGHT_BROWSERS_PATH = PW_BROWSERS;
+  return env;
+}
+
+function setupHint() {
+  return `[python=${PYTHON}; ${PY_DEPS} ${existsSync(PY_DEPS) ? 'found' : 'missing'}; ${PW_BROWSERS} ${existsSync(PW_BROWSERS) ? 'found' : 'missing'}]`;
+}
 const PYTHON = process.env.KAIST_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 const TIMEOUT_MS = Number(process.env.KAIST_SYNC_TIMEOUT_MS ?? 10 * 60_000);
 
@@ -21,7 +40,7 @@ function runPythonCrawler(request) {
   return new Promise((resolve, reject) => {
     const child = spawn(PYTHON, ['-u', SCRIPT], {
       cwd: SRC_DIR,
-      env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+      env: crawlerEnv(),
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -44,7 +63,7 @@ function runPythonCrawler(request) {
       const line = stdout.split(/\r?\n/).find((l) => l.startsWith('@@RESULT@@ '));
       if (!line) {
         log('error', 'kaist_sync.no_result', { code, tail: stderrTail.slice(-8) });
-        reject(new Error(`Crawler exited (code ${code}) without a result: ${stderrTail.slice(-3).join(' | ')}`.slice(0, 900)));
+        reject(new Error(`Crawler exited (code ${code}) without a result: ${stderrTail.slice(-3).join(' | ')} ${setupHint()}`.slice(0, 990)));
         return;
       }
       try {

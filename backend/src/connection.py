@@ -33,7 +33,11 @@ from email.header import decode_header
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+except ImportError:  # on servers the variables come from the environment, not a .env file
+    def load_dotenv(*_args, **_kwargs):
+        return False
 from playwright.sync_api import Page, TimeoutError as PWTimeout, sync_playwright
 
 # backend/.env 를 실행 위치와 무관하게 로드
