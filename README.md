@@ -523,17 +523,13 @@ Render의 기본 Node 환경에는 Python·Chromium이 없어 크롤러가 실�
 
 ## 9. 기존 코드 정리 (삭제 후보)
 
-새 앱에서 쓰지 않는 기존 파일들입니다. 요청에 따라 지우지 않고 남겨 두었습니다.
+새 앱에서 쓰지 않는 기존 파일들입니다. 프론트엔드의 옛 화면·mock 서비스 12개(`pages/loginpage.tsx`, `registerpage.tsx`, `eventpage.tsx`, `adminpage.tsx`, `context/AuthContext.tsx`, `components/Header.tsx`, `components/ProtectedRoute.tsx`, `services/authService.ts`, `eventService.ts`, `adminService.ts`, `apiClient.ts`, `config.ts`)와 `VITE_USE_MOCK`은 삭제했습니다. 나머지는 아래 이유로 남겨 두었습니다.
 
 | 파일 | 이유 |
 |---|---|
 | `backend/kaist_debug/`, `backend/mail/` | 예전 크롤러가 남긴 디버그 화면과 메일 저장본(개인 메일 포함). 새 수집 기능은 DB에 저장하므로 필요 없음 (git에는 올라가지 않음) |
 | `backend/src/index.js`, `myEventsStore.js` | 메모리 기반 구 서버(`npm run legacy:start`). `test/myEvents.test.js`가 사용하므로 함께 정리. `myEventsService.js`가 `myEventsStore.js`의 `isActiveEnrollment`를 쓰므로 그 함수는 옮겨야 함 |
-| `frontend/src/context/AuthContext.tsx`, `components/Header.tsx`, `components/ProtectedRoute.tsx` | `auth/SessionContext`, `components/Layout`, `RequireAuth`로 대체 |
-| `frontend/src/pages/loginpage.tsx`, `registerpage.tsx`, `eventpage.tsx`, `adminpage.tsx` | `pages/auth/*`, `DiscoverPage`, `admin/AdminPage`로 대체 |
-| `frontend/src/services/authService.ts`, `eventService.ts`, `adminService.ts`, `apiClient.ts`, `config.ts` | mock·Bearer 토큰 방식 — `api/client.ts`, `api/endpoints.ts`로 대체 |
 | `frontend/src/types/index.ts` | My Events 타입은 아직 사용 중이라 **유지**. 나머지 타입만 정리 가능 |
-| `frontend/.env.example`의 `VITE_USE_MOCK` | 사용 안 함 |
 | `frontend/tsconfig.tsbuildinfo` | 빌드 산출물 — `.gitignore`에 추가 권장 |
 
 이전 README(메모리 기반 My Events 구 서버의 실행 방법, 샘플 사용자 전환, 수동 접근성 체크리스트)는 git 기록(커밋 `6072a01`)에서 볼 수 있습니다.

@@ -285,6 +285,19 @@ function diff(before, after) {
 }
 
 /**
+ * A deadline equal to the start means "until the event starts" (the default when left blank):
+ * when only the start moves, the deadline moves with it. A deadline the organizer changes in the
+ * same request, or one set apart from the start, is left alone.
+ */
+export function followStartWithDeadline(event, patch) {
+  if (!('start_at' in patch) || !patch.start_at || !event.start_at || !event.registration_deadline) return;
+  if (t(event.registration_deadline) !== t(event.start_at)) return;
+  const deadlineUntouched = !('registration_deadline' in patch)
+    || (patch.registration_deadline && t(patch.registration_deadline) === t(event.registration_deadline));
+  if (deadlineUntouched) patch.registration_deadline = patch.start_at;
+}
+
+/**
  * "- Field: before → after" lines for the change email. The meeting URL itself goes only to
  * Registered students; waitlisted students are told that it changed (client decision #2).
  */
@@ -319,6 +332,7 @@ export async function updateEvent(actor, id, body) {
       // a published event always needs a deadline; blank means "until the event starts"
       patch.registration_deadline = defaultRegistrationDeadline({ start_at: patch.start_at ?? event.start_at });
     }
+    followStartWithDeadline(event, patch);
     const changes = diff(event, patch);
     if (Object.keys(changes).length === 0) return { id, changed: false };
 

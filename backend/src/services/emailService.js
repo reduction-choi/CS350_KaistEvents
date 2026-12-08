@@ -85,9 +85,8 @@ export function eventHeader(event) {
 }
 
 /**
- * Meeting-link line for the registration and promotion mails, which go only to Registered
- * students. Waitlisted students never get the link (client decision #2). Reminders are queued
- * ahead of time, so they point to the event page instead of copying a link that may change.
+ * Meeting-link line for mails that go only to Registered students (registration, promotion,
+ * reminders). Waitlisted students never get the link (client decision #2).
  */
 export function meetingLinkLine(event) {
   if (event.mode === 'IN_PERSON') return '';
@@ -111,6 +110,17 @@ export async function suppressReminders(tx, { eventId, enrollmentId }) {
   }
 }
 
+/**
+ * Placeholder in a queued reminder, replaced when the mail is sent with the event's meeting link
+ * as it is then: reminders are queued days ahead and the link may be added or changed meanwhile.
+ */
+export const MEETING_LINK_PLACEHOLDER = '[[meeting-link]]';
+
+/** Fills reminder placeholders from the current event row (mode, meeting_url). */
+export function renderReminderText(text, event) {
+  return text.split(MEETING_LINK_PLACEHOLDER).join(event ? meetingLinkLine(event) : '');
+}
+
 /** 24h and 1h reminders for a Registered enrollment; past reminder times are omitted (REQ-MAIL-04/05/07). */
 export async function queueReminders(tx, { enrollmentId, user, event }) {
   const start = new Date(event.start_at).getTime();
@@ -124,7 +134,7 @@ export async function queueReminders(tx, { enrollmentId, user, event }) {
       triggerId: `reminder:${enrollmentId}:${event.schedule_revision}:${label}`,
       kind: 'REMINDER',
       subject: `Reminder: ${event.title} starts in ${hours === 24 ? '24 hours' : '1 hour'}`,
-      text: `This is a reminder that you are registered for an upcoming event.\n\n${eventHeader(event)}\n\nDetails: ${eventLink(event.id)}`,
+      text: `This is a reminder that you are registered for an upcoming event.\n\n${eventHeader(event)}${MEETING_LINK_PLACEHOLDER}\n\nDetails: ${eventLink(event.id)}`,
       dueAt,
       eventId: event.id,
       enrollmentId,
@@ -139,10 +149,11 @@ export async function queueReminders(tx, { enrollmentId, user, event }) {
 const RETRY_DELAYS_MIN = [1, 4, 10]; // cumulative ≈ 1, 5, 15 minutes after the first failure
 const LEASE_MS = 5 * 60_000;
 
+/** 'OK', 'SUPPRESSED' or 'DISCARDED'; for an OK reminder also the current event row (`event`). */
 async function eligibility(job) {
   const current = now();
   if (job.expires_at && new Date(job.expires_at) <= current) {
-    return job.kind === 'CODE' ? 'DISCARDED' : 'SUPPRESSED';
+    return { verdict: job.kind === 'CODE' ? 'DISCARDED' : 'SUPPRESSED' };
   }
   if (job.kind === 'FRIEND_REQUEST') {
     const request = await db.one(
@@ -151,11 +162,11 @@ async function eligibility(job) {
         WHERE fr.id = ?`,
       [job.ref_id],
     );
-    if (!request || request.status !== 'PENDING' || request.sender_status !== 'ACTIVE') return 'SUPPRESSED';
+    if (!request || request.status !== 'PENDING' || request.sender_status !== 'ACTIVE') return { verdict: 'SUPPRESSED' };
   }
   if (job.kind === 'REMINDER') {
     const row = await db.one(
-      `SELECT en.status, e.state, e.deleted_at, e.schedule_revision, e.start_at
+      `SELECT en.status, e.state, e.deleted_at, e.schedule_revision, e.start_at, e.mode, e.meeting_url
          FROM enrollments en JOIN events e ON e.id = en.event_id WHERE en.id = ?`,
       [job.enrollment_id],
     );
@@ -166,9 +177,10 @@ async function eligibility(job) {
       || ['CANCELLED', 'COMPLETED'].includes(row.state)
       || Number(row.schedule_revision) !== Number(job.schedule_revision)
       || new Date(row.start_at) <= current
-    ) return 'SUPPRESSED';
+    ) return { verdict: 'SUPPRESSED' };
+    return { verdict: 'OK', event: row };
   }
-  return 'OK';
+  return { verdict: 'OK' };
 }
 
 /** Dispatches due jobs once. Returns the number of processed jobs. */
@@ -187,13 +199,14 @@ export async function processDueEmails(limit = 50) {
     );
     if (claim.affectedRows !== 1) continue;
     processed += 1;
-    const verdict = await eligibility(job);
+    const { verdict, event } = await eligibility(job);
     if (verdict !== 'OK') {
       await db.q(`UPDATE email_jobs SET status = ?, updated_at = ? WHERE id = ?`, [verdict, now(), job.id]);
       continue;
     }
     try {
-      const result = await adapter.send({ to: job.recipient_email, subject: job.subject, text: job.text_body });
+      const text = job.kind === 'REMINDER' ? renderReminderText(job.text_body, event) : job.text_body;
+      const result = await adapter.send({ to: job.recipient_email, subject: job.subject, text });
       await db.q(
         `UPDATE email_jobs SET status = 'SENT', attempts = attempts + 1, sent_at = ?, provider_message_id = ?, last_error = NULL, updated_at = ? WHERE id = ?`,
         [now(), String(result?.messageId ?? '').slice(0, 255) || null, now(), job.id],

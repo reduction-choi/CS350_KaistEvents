@@ -307,7 +307,7 @@ export default function EventEditorPage({ scope = 'organizer' }: { scope?: HostS
               <Field label="Starts (KST)" required error={fe.startAt}>{(p) => <DateInput control={p} withTime calendarLabel="Choose start date and time" value={form.startAt} onChange={(v) => set('startAt', v)} />}</Field>
               <Field label="Ends (KST)" required error={fe.endAt}>{(p) => <DateInput control={p} withTime calendarLabel="Choose end date and time" value={form.endAt} onChange={(v) => set('endAt', v)} />}</Field>
             </div>
-            <Field label="Registration deadline (KST, optional)" hint="Leave blank to accept registrations until the event starts. Otherwise it must be in the future and no later than the start. It cannot be changed after it passes." error={fe.registrationDeadline}>
+            <Field label="Registration deadline (KST, optional)" hint="Leave blank (or set it to the start time) to accept registrations until the event starts; it then moves with the start. Otherwise it must be in the future and no later than the start. It cannot be changed after it passes." error={fe.registrationDeadline}>
               {(p) => <DateInput control={p} withTime calendarLabel="Choose registration deadline" value={form.registrationDeadline} onChange={(v) => set('registrationDeadline', v)} />}
             </Field>
             <Field label="Mode" required error={fe.mode}>

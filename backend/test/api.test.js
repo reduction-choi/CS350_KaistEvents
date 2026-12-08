@@ -518,6 +518,45 @@ describe('KAIST Events API (PostgreSQL)', { skip }, () => {
     assert.ok(bad.body.fieldErrors.contactEmail);
   });
 
+  test('Blank deadline follows the start; reminders carry the meeting link as it is when sent', async () => {
+    setNow('2027-10-01T03:00:00.000Z');
+    const { organizer, org } = await makeOrganizer();
+    const base = {
+      organizationId: org.id, title: 'Follow me', description: 'd', category: 'SEMINAR', language: 'ENGLISH',
+      mode: 'ONLINE', capacity: 10, unlimited: false, startAt: at(3 * DAY), endAt: at(3 * DAY + HOUR),
+    };
+    const draft = await call(organizer, 'POST', '/organizer/events', base);
+    const published = (await call(organizer, 'POST', `/organizer/events/${draft.body.id}/publish`, { revision: draft.body.revision })).body;
+    assert.equal(published.registrationDeadline, published.startAt);
+
+    // the editor sends every field, so the unchanged deadline comes back with the new start
+    const moved = await call(organizer, 'PATCH', `/organizer/events/${published.id}`, {
+      revision: published.revision, startAt: at(4 * DAY), endAt: at(4 * DAY + HOUR), registrationDeadline: published.registrationDeadline,
+    });
+    assert.equal(moved.status, 200, JSON.stringify(moved.body));
+    assert.equal(moved.body.registrationDeadline, at(4 * DAY), 'deadline moved with the start');
+    const earlier = await call(organizer, 'PATCH', `/organizer/events/${published.id}`, { revision: moved.body.revision, startAt: at(2 * DAY) });
+    assert.equal(earlier.status, 200, JSON.stringify(earlier.body));
+    assert.equal(earlier.body.registrationDeadline, at(2 * DAY), 'moving the start earlier works too');
+
+    // a deadline set apart from the start stays where it is
+    const fixed = await publishEvent(organizer, org, { title: 'Fixed deadline', registrationDeadline: at(DAY) });
+    const shifted = await call(organizer, 'PATCH', `/organizer/events/${fixed.id}`, { revision: fixed.revision, startAt: at(5 * DAY), endAt: at(5 * DAY + HOUR) });
+    assert.equal(shifted.body.registrationDeadline, at(DAY));
+
+    // reminder queued before the link exists, sent after it was added
+    const student = await makeUser({ name: 'Reminded' });
+    assert.equal((await call(student, 'POST', `/events/${published.id}/registrations`, {})).status, 201);
+    const withUrl = await call(organizer, 'PATCH', `/organizer/events/${published.id}`, { revision: earlier.body.revision, meetingUrl: 'https://meet.example.org/late' });
+    assert.equal(withUrl.status, 200);
+    advance(DAY + 60_000); // past the 24h reminder (start is 2 days out)
+    await mods.email.processDueEmails(500);
+    const reminder = mods.sink.outbox.filter((m) => m.to === student.email && /Reminder/.test(m.subject)).at(-1);
+    assert.ok(reminder, 'reminder sent');
+    assert.match(reminder.text, /Meeting link: https:\/\/meet\.example\.org\/late/);
+    assert.ok(!reminder.text.includes('[[meeting-link]]'));
+  });
+
   test('Malformed input gets 4xx, never 500: null characters, bad dates, long values, bad paths', async () => {
     const { organizer, org } = await makeOrganizer();
     const u = await makeUser({ name: 'Odd Input' });
