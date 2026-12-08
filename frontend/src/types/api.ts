@@ -103,6 +103,8 @@ export interface OwnEnrollment {
 
 export interface PersonCard { id: string; name: string; email?: string; pictureUrl: string | null }
 
+export interface FileAttachment { id: string; name: string; size: number; mimeType: string | null; createdAt?: string }
+
 export interface EventDetail extends CapacityInfo {
   id: string;
   deleted: false;
@@ -137,6 +139,7 @@ export interface EventDetail extends CapacityInfo {
   friendsAttending: PersonCard[];
   friendsAttendingCount: number;
   canManage: boolean;
+  attachments: FileAttachment[];
 }
 
 export interface EventTombstone {
@@ -152,6 +155,7 @@ export interface EventTombstone {
 export interface Conflict { eventId: string; title: string; startAt: string; endAt: string }
 
 export interface EditorEvent extends CapacityInfo {
+  attachments: FileAttachment[];
   id: string;
   organization: { id: string; name: string; active: boolean };
   title: string;
@@ -336,7 +340,7 @@ export interface FeedItem {
 export interface FeedItemDetail extends FeedItem {
   bodyText: string | null;
   bodyHtml: string | null;
-  attachments: Array<{ name: string | null; size: number | null; mimeType: string | null }>;
+  attachments: Array<{ id: string | null; name: string | null; size: number | null; mimeType: string | null; downloadable: boolean; reason?: string | null }>;
 }
 
 export interface FeedPage extends Paged<FeedItem> { filtersApplied: boolean }

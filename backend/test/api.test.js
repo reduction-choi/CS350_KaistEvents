@@ -758,8 +758,17 @@ describe('KAIST Events API (PostgreSQL)', { skip }, () => {
       ...people,
     });
     const requests = [];
+    const { writeFileSync, existsSync } = await import('node:fs');
+    const { join } = await import('node:path');
     setCrawler(async (request) => {
       requests.push(request);
+      const dir = request.email?.attachmentDir;
+      const file = (name, content) => { const p = join(dir, name); writeFileSync(p, content); return p; };
+      if (requests.length === 2) {
+        return { ok: true, errors: {}, results: { email: { scanned: 0, items: [], attachmentsFor: {
+          m4: [{ index: 0, name: 'a.pdf', size: 3, mimeType: 'application/pdf', file: file('old', 'OLD') }],
+        } } } };
+      }
       return {
         ok: true,
         errors: {},
@@ -767,7 +776,11 @@ describe('KAIST Events API (PostgreSQL)', { skip }, () => {
           email: {
             scanned: 4,
             items: [
-              mail('m1', 'Library seminar notice', {}),
+              mail('m1', 'Library seminar notice', { attachments: [
+                { index: 0, name: '안내문.pdf', size: 7, mimeType: 'application/pdf', file: file('f1', 'PDFDATA') },
+                { index: 1, name: 'huge.zip', size: 99999999, mimeType: 'application/zip', skipped: 'too_large' },
+              ] }),
+              { id: 'm5', blocked: true },
               mail('m2', 'Personal reply', { to: [{ name: 'Me', email: 'crawler@kaist.ac.kr' }] }),
               mail('m3', 'Lab meeting', { cc: [{ name: 'Members Plrg', email: 'lab@kaist.ac.kr' }] }),
               mail('m4', 'Career fair', {}),
@@ -796,18 +809,25 @@ describe('KAIST Events API (PostgreSQL)', { skip }, () => {
       const emailRun = status.body.runs.find((r) => r.source === 'EMAIL');
       assert.equal(emailRun.status, 'SUCCESS');
       assert.equal(emailRun.added, 2);
-      assert.equal(emailRun.blocked, 2, 'own address and Members Plrg are not stored');
-      assert.deepEqual(requests[0].email, { knownIds: [], maxNew: 50 }, 'first run is capped');
+      assert.equal(emailRun.blocked, 3, 'own address, Members Plrg and crawler-blocked mail are not stored');
+      assert.deepEqual(requests[0].email.knownIds, []);
+      assert.equal(requests[0].email.maxNew, 50, 'first run is capped');
+      assert.ok(requests[0].email.blockPatterns.includes('crawler@kaist.ac.kr'), 'crawler filters before download');
+      assert.ok(requests[0].email.blockPatterns.includes('members plrg'));
+      assert.equal(existsSync(requests[0].email.attachmentDir), false, 'temp download folder is removed');
 
       const stored = await mods.db.q(`SELECT external_id FROM external_items WHERE source = 'EMAIL' ORDER BY external_id`);
       assert.deepEqual(stored.map((r) => r.external_id), ['m1', 'm4']);
       const skipped = await mods.db.q(`SELECT external_id FROM external_skipped WHERE source = 'EMAIL' ORDER BY external_id`);
-      assert.deepEqual(skipped.map((r) => r.external_id), ['m2', 'm3'], 'blocked mails keep only their id');
+      assert.deepEqual(skipped.map((r) => r.external_id), ['m2', 'm3', 'm5'], 'blocked mails keep only their id');
 
-      // second run passes known ids (including blocked ones) so only new items are fetched
+      // second run passes known ids (including blocked ones) so only new items are fetched,
+      // and re-downloads attachments of mails stored before files were collected
+      await mods.db.q(`UPDATE external_items SET attachments_fetched = 0 WHERE external_id = 'm4'`);
       await call(admin, 'POST', '/admin/kaist-sync/email');
       await feed.waitForSync();
-      assert.deepEqual([...requests[1].email.knownIds].sort(), ['m1', 'm2', 'm3', 'm4']);
+      assert.deepEqual([...requests[1].email.knownIds].sort(), ['m1', 'm2', 'm3', 'm4', 'm5']);
+      assert.deepEqual(requests[1].email.backfillIds, ['m4']);
       assert.equal(requests[1].email.maxNew, 200);
 
       let list = await call(student, 'GET', '/kaist-feed');
@@ -824,9 +844,22 @@ describe('KAIST Events API (PostgreSQL)', { skip }, () => {
       const other = await makeUser({ name: 'Other Reader' });
       assert.equal((await call(other, 'GET', '/kaist-feed')).body.total, 4, 'filters are per user');
 
-      const emailItem = (await call(student, 'GET', '/kaist-feed?all=true&source=EMAIL')).body.items[0];
+      const emails = (await call(student, 'GET', '/kaist-feed?all=true&source=EMAIL')).body.items;
+      const emailItem = emails.find((i) => i.title === 'Library seminar notice');
       const detail = await call(student, 'GET', `/kaist-feed/${emailItem.id}`);
       assert.match(detail.body.bodyHtml, /<p>/);
+      const [pdf, huge] = detail.body.attachments;
+      assert.equal(pdf.downloadable, true);
+      assert.equal(huge.downloadable, false);
+      assert.equal(huge.reason, 'too_large');
+      const res = await fetch(`${base}/api/kaist-feed/${emailItem.id}/attachments/${pdf.id}`, { headers: { Cookie: await sessionCookie(student.id) } });
+      assert.equal(res.status, 200);
+      assert.equal(await res.text(), 'PDFDATA');
+      assert.equal(res.headers.get('content-type'), 'application/octet-stream');
+      assert.match(res.headers.get('content-disposition'), /^attachment;.*filename\*=UTF-8''%EC%95%88%EB%82%B4%EB%AC%B8\.pdf/);
+      const career = emails.find((i) => i.title === 'Career fair');
+      const backfilled = await call(student, 'GET', `/kaist-feed/${career.id}`);
+      assert.equal(backfilled.body.attachments[0].downloadable, true, 'old mail attachment backfilled');
       assert.equal(detail.body.recipientCount, 1);
       assert.equal(detail.body.to, undefined, 'recipient addresses are never returned');
 
@@ -836,6 +869,52 @@ describe('KAIST Events API (PostgreSQL)', { skip }, () => {
       setCrawler(null);
       for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     }
+  });
+
+  test('Event attachments: organizer upload rules, student download, access control', async () => {
+    setNow('2028-03-01T03:00:00.000Z');
+    const { organizer, org } = await makeOrganizer();
+    const { organizer: other } = await makeOrganizer();
+    const event = await publishEvent(organizer, org, { capacity: 5 });
+    const upload = async (user, name, content, type = 'application/pdf') => {
+      const form = new FormData();
+      form.append('file', new Blob([content], { type }), name);
+      const r = await fetch(`${base}/api/organizer/events/${event.id}/attachments`, {
+        method: 'POST', headers: { 'X-Requested-With': 'KAISTEvents', Cookie: await sessionCookie(user.id) }, body: form,
+      });
+      return { status: r.status, body: await r.json() };
+    };
+    const ok = await upload(organizer, '행사 안내.pdf', 'HELLO');
+    assert.equal(ok.status, 201, JSON.stringify(ok.body));
+    assert.equal(ok.body[0].name, '행사 안내.pdf', 'UTF-8 file names are kept');
+    const bad = await upload(organizer, 'run.exe', 'MZ', 'application/octet-stream');
+    assert.equal(bad.status, 400);
+    assert.ok(bad.body.fieldErrors.attachment);
+    assert.equal((await upload(other, 'x.pdf', 'X')).status, 404, 'other organizations cannot attach');
+
+    const student = await makeUser({ name: 'Downloader' });
+    const detail = await call(student, 'GET', `/events/${event.id}`);
+    assert.equal(detail.body.attachments.length, 1);
+    const attId = detail.body.attachments[0].id;
+    const res = await fetch(`${base}/api/events/${event.id}/attachments/${attId}`, { headers: { Cookie: await sessionCookie(student.id) } });
+    assert.equal(res.status, 200);
+    assert.equal(await res.text(), 'HELLO');
+    assert.match(res.headers.get('content-disposition'), /^attachment;/);
+    assert.equal((await call(organizer, 'GET', `/organizer/events/${event.id}`)).body.attachments.length, 1, 'editor lists files');
+
+    const draft = await call(organizer, 'POST', '/organizer/events', { organizationId: org.id, title: 'Secret draft' });
+    const form = new FormData();
+    form.append('file', new Blob(['D'], { type: 'text/plain' }), 'notes.txt');
+    const draftUpload = await fetch(`${base}/api/organizer/events/${draft.body.id}/attachments`, {
+      method: 'POST', headers: { 'X-Requested-With': 'KAISTEvents', Cookie: await sessionCookie(organizer.id) }, body: form,
+    });
+    const draftAtt = (await draftUpload.json())[0];
+    const hidden = await fetch(`${base}/api/events/${draft.body.id}/attachments/${draftAtt.id}`, { headers: { Cookie: await sessionCookie(student.id) } });
+    assert.equal(hidden.status, 404, 'draft files are hidden from students');
+
+    const removed = await call(organizer, 'DELETE', `/organizer/events/${event.id}/attachments/${attId}`);
+    assert.equal(removed.status, 200);
+    assert.deepEqual(removed.body, []);
   });
 
   test('AT-20: announcement preview, confirm and idempotent retry', async () => {

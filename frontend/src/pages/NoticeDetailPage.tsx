@@ -69,8 +69,23 @@ export default function NoticeDetailPage() {
           {data.attachments.length > 0 && (
             <section>
               <h2 className="h-small">Attachments</h2>
-              <ul>{data.attachments.map((a, i) => <li key={`${a.name}-${i}`}>{a.name} <span className="muted small">{formatSize(a.size)}</span></li>)}</ul>
-              <p className="muted small">Attachment files are not copied; open the original email in KAIST mail to download them.</p>
+              <ul className="file-list">
+                {data.attachments.map((a, i) => (
+                  <li key={a.id ?? `${a.name}-${i}`}>
+                    {a.downloadable && a.id
+                      ? <a href={`/api/kaist-feed/${data.id}/attachments/${a.id}`} download={a.name ?? undefined}>{a.name}</a>
+                      : <span>{a.name}</span>}{' '}
+                    <span className="muted small">{formatSize(a.size)}</span>
+                    {!a.downloadable && (
+                      <span className="muted small">
+                        {' '}· {a.reason === 'too_large' ? 'too large to copy — open it in KAIST mail'
+                          : a.reason === 'pending' ? 'will be copied at the next update'
+                            : 'not available — open it in KAIST mail'}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
             </section>
           )}
 

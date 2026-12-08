@@ -13,6 +13,7 @@ import {
 } from '../services/myEventsDbAdapter.js';
 import { CATEGORIES, LANGUAGES, MODES } from '../services/eventCommon.js';
 import * as kaistFeed from '../services/kaistFeedService.js';
+import { getEventAttachment, sendDownload } from '../services/eventAttachmentService.js';
 
 /** All routes here require an authenticated active account (mounted after requireAuth). */
 export const studentRoutes = Router();
@@ -107,3 +108,11 @@ studentRoutes.get('/kaist-feed', ah(async (req, res) => res.json(await kaistFeed
 studentRoutes.get('/kaist-feed/preferences', ah(async (req, res) => res.json(await kaistFeed.getPreferences(req.user))));
 studentRoutes.put('/kaist-feed/preferences', ah(async (req, res) => res.json(await kaistFeed.savePreferences(req.user, req.body))));
 studentRoutes.get('/kaist-feed/:itemId', ah(async (req, res) => res.json(await kaistFeed.getItem(req.params.itemId))));
+
+// ---- downloads: event attachments and KAIST email attachments
+studentRoutes.get('/events/:eventId/attachments/:attachmentId', ah(async (req, res) => {
+  sendDownload(res, await getEventAttachment(req.user, req.params.eventId, req.params.attachmentId));
+}));
+studentRoutes.get('/kaist-feed/:itemId/attachments/:attachmentId', ah(async (req, res) => {
+  sendDownload(res, await kaistFeed.getAttachment(req.params.itemId, req.params.attachmentId));
+}));

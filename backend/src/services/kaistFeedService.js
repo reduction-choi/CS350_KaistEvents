@@ -6,6 +6,9 @@
  *  - Users read the feed through their own include/exclude keyword lists.
  */
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { db, isDuplicate } from '../db/pool.js';
 import { now } from '../lib/clock.js';
 import { iso, kstDate, kstMidnight } from '../lib/time.js';
@@ -20,6 +23,8 @@ const SOURCES = { email: 'EMAIL', portal: 'PORTAL' };
 const FIRST_RUN_MAX = Number(process.env.KAIST_SYNC_FIRST_RUN_MAX ?? 50);
 const RUN_MAX = Number(process.env.KAIST_SYNC_MAX_PER_RUN ?? 200);
 const KNOWN_ID_WINDOW = 500;
+const MAX_ATTACHMENT_BYTES = Number(process.env.KAIST_ATTACHMENT_MAX_BYTES ?? 10 * 1024 * 1024);
+const BACKFILL_PER_RUN = 20;
 const PAGE_SIZE = 20;
 const MAX_KEYWORDS = 30;
 
@@ -115,13 +120,32 @@ const toDate = (value) => {
 };
 const cut = (value, max) => (isString(value) ? value.slice(0, max) : null);
 
+/** Reads downloaded files (paths inside the run's temp folder) into external_attachments. */
+async function storeAttachments(itemId, attachments) {
+  for (const a of attachments ?? []) {
+    if (!a?.file || !Number.isInteger(a.index)) continue;
+    const data = await readFile(a.file);
+    await db.q(
+      `INSERT INTO external_attachments (id, item_id, position, name, mime_type, byte_size, data, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (item_id, position) DO NOTHING`,
+      [randomUUID(), itemId, a.index, cut(a.name, 300) || `attachment-${a.index + 1}`, cut(a.mimeType, 150), data.length, data, now()],
+    );
+  }
+  await db.q('UPDATE external_items SET attachments_fetched = 1 WHERE id = ?', [itemId]);
+}
+
+const attachmentMeta = (list) => JSON.stringify((list ?? []).map((a) => ({
+  name: cut(a.name, 300), size: a.size ?? null, mimeType: cut(a.mimeType, 150), skipped: a.skipped ?? null,
+})));
+
 async function ingestEmail(items) {
   const patterns = await blockPatterns();
   let added = 0;
   let blocked = 0;
   for (const mail of items) {
     if (!mail?.id) continue;
-    if (blockedBy(mail, patterns)) {
+    // the crawler already drops blocklisted mail content; the backend checks again
+    if (mail.blocked || blockedBy(mail, patterns)) {
       await db.q(
         `INSERT INTO external_skipped (source, external_id, reason, created_at) VALUES ('EMAIL', ?, 'BLOCKED', ?) ON CONFLICT DO NOTHING`,
         [String(mail.id), now()],
@@ -129,22 +153,36 @@ async function ingestEmail(items) {
       blocked += 1;
       continue;
     }
-    const result = await db.q(
+    const rows = await db.q(
       `INSERT INTO external_items (id, source, external_id, title, body_text, body_html, sender_name, sender_email,
                                    recipient_count, attachments, posted_at, fetched_at)
        VALUES (?, 'EMAIL', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (source, external_id) DO NOTHING`,
+       ON CONFLICT (source, external_id) DO NOTHING
+       RETURNING id`,
       [
         randomUUID(), String(mail.id), cut(mail.subject, 500) || '(no subject)', cut(mail.body_text, 500_000),
         cut(mail.body_html, 1_000_000), cut(mail.from?.name, 200), cut(mail.from?.email, 254),
-        (mail.to?.length ?? 0) + (mail.cc?.length ?? 0),
-        JSON.stringify((mail.attachments ?? []).map((a) => ({ name: cut(a.name, 300), size: a.size ?? null, mimeType: cut(a.mimeType, 100) }))),
+        (mail.to?.length ?? 0) + (mail.cc?.length ?? 0), attachmentMeta(mail.attachments),
         toDate(mail.receivedAt) ?? toDate(mail.sentAt), now(),
       ],
     );
-    added += result.affectedRows;
+    if (rows[0]) {
+      added += 1;
+      await storeAttachments(rows[0].id, mail.attachments);
+    }
   }
   return { added, blocked };
+}
+
+/** Attachments downloaded for mails stored before files were collected. */
+async function ingestBackfill(attachmentsFor) {
+  for (const [externalId, attachments] of Object.entries(attachmentsFor ?? {})) {
+    if (!attachments) continue; // detail call failed: try again next run
+    const item = await db.one(`SELECT id FROM external_items WHERE source = 'EMAIL' AND external_id = ?`, [externalId]);
+    if (!item) continue;
+    await db.q('UPDATE external_items SET attachments = ? WHERE id = ?', [attachmentMeta(attachments), item.id]);
+    await storeAttachments(item.id, attachments);
+  }
 }
 
 async function ingestPortal(items) {
@@ -220,11 +258,26 @@ async function finishRun(id, status, counts = {}, error = null) {
 }
 
 async function executeSync(keys, runs) {
+  let tempDir = null;
   try {
     const request = { sources: keys };
     for (const key of keys) {
       const ids = await knownIds(SOURCES[key]);
       request[key] = { knownIds: ids, maxNew: ids.length ? RUN_MAX : FIRST_RUN_MAX };
+    }
+    if (request.email) {
+      tempDir = await mkdtemp(path.join(os.tmpdir(), 'kaist-attachments-'));
+      const backfill = await db.q(
+        `SELECT external_id FROM external_items WHERE source = 'EMAIL' AND attachments_fetched = 0
+           AND jsonb_array_length(COALESCE(attachments, '[]'::jsonb)) > 0 ORDER BY posted_at DESC NULLS LAST LIMIT ?`,
+        [BACKFILL_PER_RUN],
+      );
+      Object.assign(request.email, {
+        blockPatterns: await blockPatterns(),
+        attachmentDir: tempDir,
+        maxAttachmentBytes: MAX_ATTACHMENT_BYTES,
+        backfillIds: backfill.map((r) => r.external_id),
+      });
     }
     const result = await runCrawler(request);
     for (const key of keys) {
@@ -239,6 +292,7 @@ async function executeSync(keys, runs) {
         continue;
       }
       const counts = key === 'email' ? await ingestEmail(data.items ?? []) : await ingestPortal(data.items ?? []);
+      if (key === 'email') await ingestBackfill(data.attachmentsFor);
       await finishRun(runs[key], 'SUCCESS', { scanned: data.scanned ?? data.items?.length ?? 0, ...counts });
       log('info', 'kaist_sync.done', { source: key, added: counts.added, blocked: counts.blocked });
     }
@@ -247,6 +301,9 @@ async function executeSync(keys, runs) {
     for (const key of keys) {
       await finishRun(runs[key], 'FAILED', {}, error.message).catch(() => {});
     }
+  } finally {
+    // downloaded files (including any from mails we did not keep) never outlive the run
+    if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
@@ -443,5 +500,28 @@ export async function getItem(id) {
   if (!isId(id)) throw notFound();
   const row = await db.one('SELECT * FROM external_items WHERE id = ?', [id]);
   if (!row) throw notFound();
-  return serializeItem(row, true);
+  const item = serializeItem(row, true);
+  if (row.source === 'EMAIL') {
+    const files = await db.q(
+      'SELECT id, position, name, mime_type, byte_size FROM external_attachments WHERE item_id = ? ORDER BY position', [id],
+    );
+    const byPosition = new Map(files.map((f) => [Number(f.position), f]));
+    item.attachments = item.attachments.map((meta, index) => {
+      const file = byPosition.get(index);
+      return file
+        ? { id: file.id, name: file.name, size: file.byte_size, mimeType: file.mime_type, downloadable: true }
+        : { id: null, name: meta.name, size: meta.size, mimeType: meta.mimeType, downloadable: false, reason: meta.skipped ?? (row.attachments_fetched ? 'unavailable' : 'pending') };
+    });
+  }
+  return item;
+}
+
+/** File bytes of a stored email attachment. */
+export async function getAttachment(itemId, attachmentId) {
+  if (!isId(itemId) || !isId(attachmentId)) throw notFound();
+  const file = await db.one(
+    'SELECT name, mime_type, byte_size, data FROM external_attachments WHERE id = ? AND item_id = ?', [attachmentId, itemId],
+  );
+  if (!file) throw notFound();
+  return file;
 }

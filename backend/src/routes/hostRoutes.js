@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import { ah, HttpError } from '../lib/errors.js';
 import * as kaistFeed from '../services/kaistFeedService.js';
+import multer from 'multer';
+import * as eventFiles from '../services/eventAttachmentService.js';
+import { MAX_EVENT_ATTACHMENT_BYTES } from '../services/eventAttachmentService.js';
 import { requireAdmin, requireFreshAuth } from '../middleware/auth.js';
 import * as host from '../services/hostEventService.js';
 import * as orgs from '../services/organizationService.js';
@@ -95,3 +98,33 @@ adminRoutes.get('/email-blocklist', ah(async (_req, res) => res.json(await kaist
 adminRoutes.post('/email-blocklist', ah(async (req, res) => res.status(201).json(await kaistFeed.addBlockPattern(req.user, req.body))));
 adminRoutes.delete('/email-blocklist/:id', ah(async (req, res) => res.json(await kaistFeed.removeBlockPattern(req.user, req.params.id))));
 adminRoutes.delete('/kaist-feed/:itemId', ah(async (req, res) => res.json(await kaistFeed.removeItem(req.user, req.params.itemId))));
+
+// Event attachments (organizer of the event, or Admin)
+const attachmentUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_EVENT_ATTACHMENT_BYTES, files: 1 } });
+function withAttachment(handler) {
+  return (req, res, next) => {
+    attachmentUpload.single('file')(req, res, (error) => {
+      if (error) {
+        const tooLarge = error.code === 'LIMIT_FILE_SIZE';
+        return next(new HttpError(400, 'VALIDATION_ERROR', tooLarge ? 'File too large.' : 'Upload failed.', {
+          fieldErrors: { attachment: tooLarge ? `Files may be at most ${Math.round(MAX_EVENT_ATTACHMENT_BYTES / 1048576)} MB.` : 'Upload failed. Try again.' },
+        }));
+      }
+      // browsers send UTF-8 file names; the multipart parser reads them as latin1
+      if (req.file) req.file.originalname = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+      return Promise.resolve(handler(req, res)).catch(next);
+    });
+  };
+}
+organizerRoutes.post('/events/:eventId/attachments', withAttachment(async (req, res) => {
+  res.status(201).json(await eventFiles.uploadEventAttachment(asOrganizer(req), req.params.eventId, req.file));
+}));
+organizerRoutes.delete('/events/:eventId/attachments/:attachmentId', ah(async (req, res) => {
+  res.json(await eventFiles.deleteEventAttachment(asOrganizer(req), req.params.eventId, req.params.attachmentId));
+}));
+adminRoutes.post('/events/:eventId/attachments', withAttachment(async (req, res) => {
+  res.status(201).json(await eventFiles.uploadEventAttachment(asAdmin(req), req.params.eventId, req.file));
+}));
+adminRoutes.delete('/events/:eventId/attachments/:attachmentId', ah(async (req, res) => {
+  res.json(await eventFiles.deleteEventAttachment(asAdmin(req), req.params.eventId, req.params.attachmentId));
+}));

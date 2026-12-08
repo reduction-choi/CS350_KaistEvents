@@ -4,6 +4,7 @@ import { ApiError, errorMessage } from '../api/client';
 import { eventsApi } from '../api/endpoints';
 import { useSession } from '../auth/SessionContext';
 import Layout from '../components/Layout';
+import { EventAttachmentList } from '../components/Attachments';
 import ScheduleTimeline from '../components/ScheduleTimeline';
 import { Avatar, Badge, ConfirmDialog, ErrorBanner, Field, Loading, useLoader } from '../components/ui';
 import { formatKst, formatKstRange } from '../lib/format';
@@ -209,6 +210,7 @@ export default function EventDetailPage() {
             </dl>
             <h2 className="h-small">About this event</h2>
             <p className="pre-wrap">{data.description}</p>
+            <EventAttachmentList eventId={data.id} files={data.attachments ?? []} />
             {data.canManage && <p className="small muted">You manage this event. <Link to={me?.isAdmin ? `/admin/events/${data.id}/edit` : `/organizer/events/${data.id}/edit`}>Open editor</Link></p>}
           </article>
 

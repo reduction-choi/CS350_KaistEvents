@@ -91,6 +91,7 @@ SMTP_PASSWORD=<Google 앱 비밀번호 16자리>
 | `KAIST_ID` / `KAIST_PASSWORD` / `OTP_EMAIL` / `OTP_EMAIL_PASSWORD` | – | KAIST 포털·이메일 수집용 계정 (8장 참고) |
 | `KAIST_SYNC_SCHEDULE` | production에서 `on` | 매일 00:00 KST 자동 수집 (`on`/`off`) |
 | `KAIST_SYNC_FIRST_RUN_MAX` / `KAIST_SYNC_MAX_PER_RUN` | `50` / `200` | 첫 수집 / 이후 1회 최대 건수 |
+| `KAIST_ATTACHMENT_MAX_BYTES` / `EVENT_ATTACHMENT_MAX_BYTES` | `10485760` (10MB) | 이메일 첨부 / 행사 첨부 파일당 최대 크기 |
 | `KAIST_PYTHON` | Windows `python`, 그 외 `python3` | 크롤러 실행 파이썬 |
 | frontend `VITE_API_BASE_URL` | `/api` | 프런트가 호출할 API 경로 |
 
@@ -337,6 +338,7 @@ curl -b ck.txt -H "X-Requested-With: KAISTEvents" -H "Content-Type: application/
 | GET | `/events/:eventId` | – | `EventDetail` (질문, `myEnrollment`, `friendsAttending`, `cancellationCutoff`, `registerAction`). 삭제된 행사는 `{ deleted: true, title, organization, startAt, endAt }` |
 | POST | `/events/:eventId/registrations` | `{ answers: { questionId: value }, visibility, acknowledgeConflicts?, acknowledgeCutoff? }` | 새로 생성 `201`, 이미 있으면 `200 { created: false }`. 좌석 없으면 자동 `WAITLISTED` |
 | POST | `/enrollments/:enrollmentId/cancel` | – | `{ enrollment, promoted }` — 행사 당일 00:00 KST 전까지만 |
+| GET | `/events/:eventId/attachments/:attachmentId` | – | 행사 첨부파일 다운로드 (행사를 볼 수 있는 사람만, 초안은 주최자·Admin만) |
 | POST | `/images` | multipart `file` (JPEG/PNG, 5MiB·4096px 이하) | `201 { id, url }` |
 | GET | `/images/:imageId` | – | 이미지 파일 |
 
@@ -385,6 +387,8 @@ curl -b ck.txt -H "X-Requested-With: KAISTEvents" -H "Content-Type: application/
 | POST | `/organizer/events/:id/publish` | `{ revision }` | 전체 검증 후 게시 |
 | POST | `/organizer/events/:id/cancel` | `{ reason, confirm: true }` | 모든 신청 `EVENT_CANCELLED` + 메일 |
 | DELETE | `/organizer/events/:id` | `{ confirm: true }` | 초안만 삭제 가능 |
+| POST | `/organizer/events/:id/attachments` | multipart `file` | `201` 첨부 목록. 행사당 5개, 파일당 10MB(`EVENT_ATTACHMENT_MAX_BYTES`), PDF·이미지·오피스·HWP·TXT·CSV·ZIP. 완료·취소된 행사는 불가 |
+| DELETE | `/organizer/events/:id/attachments/:attachmentId` | – | 첨부 삭제 (Admin은 `/admin/events/...` 같은 경로) |
 | GET | `/organizer/events/:id/participants?status=REGISTERED\|WAITLISTED\|CANCELLED&page=` | – | 이름·이메일·시간·공개 범위·답변 (읽기 전용) |
 
 행사 필드: `title, description, category, tags, language, languageLabel, mode, venue, meetingUrl, capacity(1~10000) 또는 unlimited: true, startAt, endAt, registrationDeadline, contactEmail, contactText, imageId, imageAlt`
@@ -431,7 +435,8 @@ curl -b ck.txt -H "X-Requested-With: KAISTEvents" -H "Content-Type: application/
 | Method | Path | Query / Body | 비고 |
 |---|---|---|---|
 | GET | `/kaist-feed` | `source=PORTAL\|EMAIL, q, all=true, page` | 최신순 20개. 내 키워드 필터 적용 (`all=true`면 무시). `filtersApplied` 포함 |
-| GET | `/kaist-feed/:id` | – | 상세 (이메일 본문 `bodyHtml`/`bodyText`, 첨부 이름·크기) |
+| GET | `/kaist-feed/:id` | – | 상세 (이메일 본문 `bodyHtml`/`bodyText`, 첨부 `{ id, name, size, downloadable, reason }`) |
+| GET | `/kaist-feed/:id/attachments/:attachmentId` | – | 이메일 첨부파일 다운로드 |
 | GET · PUT | `/kaist-feed/preferences` | `{ includeKeywords: [], excludeKeywords: [] }` | 화이트리스트 / 블랙리스트 (각 30개, 50자 이하) |
 
 Admin:
@@ -467,7 +472,8 @@ Admin:
 - **새 항목만**: 이미 저장한 항목이 나오면 멈추므로, 가져오는 개수는 직전 수집 이후 새로 온 개수입니다(첫 수집은 최근 50건, 이후 1회 최대 200건).
 - **언제**: Admin → **KAIST sync**의 `Update KAIST Email` / `Update KAIST Portal` 버튼(즉시, 백그라운드 1~2분), 그리고 **매일 00:00 KST** 자동. 서버가 00시에 잠들어 있었다면(Render 무료 플랜) 깨어나는 즉시 그날 수집을 합니다. 한 번에 하나의 수집만 실행됩니다.
 - **저장하지 않는 메일(블랙리스트)**: 발신자 또는 수신자(이름·주소)에 패턴이 포함된 메일은 저장하지 않고 ID만 기록합니다. 크롤링 계정 본인 주소(`KAIST_ID@kaist.ac.kr`)는 항상 차단되며, 나머지는 Admin 화면에서 추가·삭제합니다.
-- **개인정보**: 수신자 목록은 저장하지 않고 인원수만 저장합니다. 첨부파일은 내려받지 않습니다. 이메일 HTML은 스크립트가 실행되지 않는 sandbox iframe으로 보여 줍니다.
+- **첨부파일**: 메일 첨부파일도 내려받아 DB에 저장하고, 메일 상세 화면에서 다운로드할 수 있습니다(파일당 10MB, `KAIST_ATTACHMENT_MAX_BYTES`). 더 큰 파일은 이름만 남습니다. 이 기능 전에 저장된 메일의 첨부는 다음 수집 때마다 20통씩 소급해 받습니다.
+- **개인정보**: 블랙리스트 확인은 크롤러 안에서 먼저 하므로, 차단된 메일은 본문·첨부가 서버로 넘어오지 않습니다(ID만 기록). 수신자 목록은 저장하지 않고 인원수만 저장합니다. 이메일 HTML은 스크립트가 실행되지 않는 sandbox iframe으로 보여 줍니다. 첨부 다운로드는 항상 `application/octet-stream` + `attachment`로 내려보내 브라우저에서 실행되지 않습니다.
 - **사용자 화면**: 상단 **KAIST Notices** 탭(전체·포털·이메일). KAIST Events 자체 행사(Discover)와 분리되어 있고, 각자 포함·제외 키워드로 필터링할 수 있습니다.
 
 ### 설정

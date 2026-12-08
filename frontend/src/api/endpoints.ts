@@ -1,6 +1,6 @@
 import { api, request } from './client';
 import type {
-  Blocklist, FeedItemDetail, FeedPage, FeedPreferences, SyncStatus,
+  Blocklist, FeedItemDetail, FeedPage, FeedPreferences, FileAttachment, SyncStatus,
   AdminAssignment, AdminEventRow, AdminUser, Application, AuditRecord, EditorEvent, EmailJob, EventCard,
   EventDetail, EventTombstone, FriendRequest, HostEventRow, Me, Organization, OwnEnrollment, Paged,
   ParticipantsPage, PersonCard, Profile, UserSearchItem, Visibility, Assignment,
@@ -88,6 +88,13 @@ export const hostApi = (scope: HostScope) => ({
   cancel: (id: string, reason: string) => api.post<EditorEvent>(`/${scope}/events/${id}/cancel`, { reason, confirm: true }),
   participants: (id: string, status: string, page: number) =>
     api.get<ParticipantsPage>(`/${scope}/events/${id}/participants`, { status, page }),
+  uploadAttachment: (id: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return request<FileAttachment[]>('POST', `/${scope}/events/${id}/attachments`, form);
+  },
+  deleteAttachment: (id: string, attachmentId: string) =>
+    api.del<FileAttachment[]>(`/${scope}/events/${id}/attachments/${attachmentId}`),
 });
 
 export const organizerApi = {

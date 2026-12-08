@@ -9,6 +9,7 @@ import {
 } from './eventCommon.js';
 import { friendsAttending } from './socialService.js';
 import { serializeOwnEnrollment } from './enrollmentService.js';
+import { listEventAttachments } from './eventAttachmentService.js';
 
 const PAGE_SIZE = 20;
 const escapeLike = (value) => value.replace(/[\\%_]/g, (c) => `\\${c}`);
@@ -180,5 +181,6 @@ export async function eventDetail(viewer, eventId) {
     friendsAttending: friends,
     friendsAttendingCount: friends.length,
     canManage: manager,
+    attachments: await listEventAttachments(event.id),
   };
 }

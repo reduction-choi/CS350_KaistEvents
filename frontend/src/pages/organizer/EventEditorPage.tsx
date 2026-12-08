@@ -4,6 +4,7 @@ import { ApiError, errorMessage } from '../../api/client';
 import { hostApi, imagesApi, organizerApi, type HostScope } from '../../api/endpoints';
 import { useSession } from '../../auth/SessionContext';
 import Layout from '../../components/Layout';
+import { AttachmentsEditor } from '../../components/Attachments';
 import { Badge, ConfirmDialog, DateInput, ErrorBanner, Field, FileInput, Loading } from '../../components/ui';
 import { formatKst, formatKstRange, fromKstInput, isKstInput, toKstInput } from '../../lib/format';
 import { CATEGORY_LABELS, LANGUAGE_LABELS, MODE_LABELS, STATE_LABELS, languageText } from '../../lib/labels';
@@ -344,6 +345,15 @@ export default function EventEditorPage({ scope = 'organizer' }: { scope?: HostS
       )}
 
       {event && <QuestionsEditor key={`${event.id}-${event.formLocked}`} event={event} scope={scope} onSaved={(e) => setEvent(e)} />}
+      {event && (
+        <AttachmentsEditor
+          eventId={event.id}
+          files={event.attachments ?? []}
+          scope={scope}
+          readOnly={readOnly}
+          onChange={(attachments) => setEvent({ ...event, attachments })}
+        />
+      )}
       {event && state !== 'DRAFT' && <p><Link to={scope === 'admin' ? `/admin/events/${event.id}/participants` : `/organizer/events/${event.id}/participants`}>View registrations →</Link></p>}
 
       <ConfirmDialog

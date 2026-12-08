@@ -6,7 +6,7 @@ It reuses the SSO login helpers of connection.py (connect_KAIST) and logs in ONC
   2. portal.kaist.ac.kr "SSO login" button reuses that SSO session -> portal session
 
 Protocol (called by src/services/kaistCrawler.js):
-  stdin : JSON request
+  stdin : JSON request (email also accepts blockPatterns, attachmentDir, maxAttachmentBytes, backfillIds)
           {"sources": ["email", "portal"],
            "email":  {"knownIds": [...], "maxNew": 50},
            "portal": {"knownIds": [...], "maxNew": 50}}
@@ -25,9 +25,11 @@ Python 3.8 compatible.
 """
 
 import json
+import os
 import re
 import sys
 import traceback
+import uuid
 
 REAL_STDOUT = sys.stdout
 sys.stdout = sys.stderr  # connection.py prints progress; keep stdout for the result line only
@@ -76,14 +78,69 @@ def login_portal(page, reader):
 
 
 # --------------------------------------------------------------------------- mail
-def _mail_record(context, base, summary):
+def _blocked(users, patterns):
+    """True if the sender or any recipient (name or address) contains a blocklist pattern."""
+    if not patterns:
+        return False
+    people = [users.get("from")] + list(users.get("to") or []) + list(users.get("cc") or [])
+    values = []
+    for person in people:
+        info = c._fmt_user(person) or {}
+        values += [(info.get("name") or "").lower(), (info.get("email") or "").lower()]
+    return any(p in v for p in patterns for v in values if v)
+
+
+def _download_files(context, base, files, opts):
+    """Downloads attachments into opts["attachmentDir"]; files over the size cap keep metadata only."""
+    out_dir = opts.get("attachmentDir")
+    max_bytes = int(opts.get("maxAttachmentBytes") or 10 * 1024 * 1024)
+    result = []
+    for index, f in enumerate(files):
+        info = {"index": index, "name": f.get("name"), "size": f.get("size"), "mimeType": f.get("mimeType")}
+        result.append(info)
+        url = f.get("downloadUrl")
+        if not out_dir:
+            continue
+        if f.get("deleted") or not url:
+            info["skipped"] = "unavailable"
+            continue
+        if f.get("size") and int(f["size"]) > max_bytes:
+            info["skipped"] = "too_large"
+            continue
+        try:
+            resp = context.request.get(url if url.startswith("http") else base + url, timeout=120000)
+            if not resp.ok:
+                raise RuntimeError("HTTP {}".format(resp.status))
+            data = resp.body()
+            if len(data) > max_bytes:
+                info["skipped"] = "too_large"
+                continue
+            path = os.path.join(out_dir, uuid.uuid4().hex)
+            with open(path, "wb") as fh:
+                fh.write(data)
+            info["file"] = path
+            info["size"] = len(data)
+        except Exception as e:
+            info["skipped"] = "download_failed"
+            log("attachment download failed:", type(e).__name__)
+    return result
+
+
+def _mail_content(context, base, mail_id):
+    return c._api_get(context, base + c.MAIL_DETAIL_PATH.format(id=mail_id))["content"]
+
+
+def _mail_record(context, base, summary, opts):
     mail_id = summary["id"]
     try:
-        content = c._api_get(context, base + c.MAIL_DETAIL_PATH.format(id=mail_id))["content"]
+        content = _mail_content(context, base, mail_id)
     except Exception as e:  # keep at least the summary
         log("mail detail failed:", type(e).__name__)
         content = summary
     users = content.get("users") or {}
+    # blocklisted (personal) mail: nothing but the id leaves this process
+    if _blocked(users, opts.get("blockPatterns") or []):
+        return {"id": mail_id, "blocked": True}
     body = content.get("body") or {}
     raw = body.get("content") or ""
     is_html = "html" in (body.get("mimeType") or "html")
@@ -97,15 +154,25 @@ def _mail_record(context, base, summary):
         "receivedAt": content.get("createdAt") or summary.get("createdAt"),
         "body_text": c._html_to_text(raw) if is_html else raw,
         "body_html": raw if is_html else None,
-        # attachment files are NOT downloaded; names and sizes only
-        "attachments": [
-            {"name": f.get("name"), "size": f.get("size"), "mimeType": f.get("mimeType")}
-            for f in content.get("fileList") or []
-        ],
+        "attachments": _download_files(context, base, content.get("fileList") or [], opts),
     }
 
 
-def fetch_mails(page, base, known_ids, max_new):
+def backfill_attachments(page, base, opts):
+    """Downloads attachments of already-stored mails (ids chosen by the backend)."""
+    context = page.context
+    out = {}
+    for mail_id in opts.get("backfillIds") or []:
+        try:
+            content = _mail_content(context, base, mail_id)
+            out[mail_id] = _download_files(context, base, content.get("fileList") or [], opts)
+        except Exception as e:
+            log("backfill failed:", type(e).__name__)
+            out[mail_id] = None
+    return out
+
+
+def fetch_mails(page, base, known_ids, max_new, opts):
     context = page.context
     known = set(known_ids or [])
     items, scanned, reached = [], 0, False
@@ -119,7 +186,7 @@ def fetch_mails(page, base, known_ids, max_new):
             if summary.get("id") in known:
                 reached = True
                 break
-            items.append(_mail_record(context, base, summary))
+            items.append(_mail_record(context, base, summary, opts))
             if len(items) >= max_new:
                 break
         if reached or len(items) >= max_new:
@@ -199,7 +266,9 @@ def run(request):
             if "email" in sources:
                 opts = request.get("email") or {}
                 try:
-                    result["results"]["email"] = fetch_mails(page, base, opts.get("knownIds"), int(opts.get("maxNew") or 50))
+                    data = fetch_mails(page, base, opts.get("knownIds"), int(opts.get("maxNew") or 50), opts)
+                    data["attachmentsFor"] = backfill_attachments(page, base, opts)
+                    result["results"]["email"] = data
                 except Exception as e:
                     result["errors"]["email"] = "{}: {}".format(type(e).__name__, e)[:500]
             if "portal" in sources:

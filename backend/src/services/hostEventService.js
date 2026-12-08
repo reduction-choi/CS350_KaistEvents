@@ -9,6 +9,7 @@ import {
   serializeEventForEditor,
 } from './eventCommon.js';
 import { requireActiveAssignment } from './organizationService.js';
+import { listEventAttachments } from './eventAttachmentService.js';
 import { audit } from './auditService.js';
 import { enqueueEmail, eventHeader, eventLink, queueReminders, suppressReminders } from './emailService.js';
 import { cancelAllForEvent, promoteWaitlist } from './enrollmentService.js';
@@ -161,6 +162,7 @@ async function editorView(tx, id) {
   const questions = await loadQuestions(tx, id);
   const view = serializeEventForEditor(event, questions, now());
   view.activeEnrollmentCount = view.registeredCount + view.waitlistedCount;
+  view.attachments = await listEventAttachments(id);
   return view;
 }
 

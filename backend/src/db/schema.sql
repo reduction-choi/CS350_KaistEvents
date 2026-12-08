@@ -380,3 +380,34 @@ ALTER TABLE external_skipped   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE external_sync_runs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE email_blocklist    ENABLE ROW LEVEL SECURITY;
 ALTER TABLE feed_preferences   ENABLE ROW LEVEL SECURITY;
+
+-- ============================================================ attachments
+-- Files of KAIST emails (downloaded by the crawler) and files organizers attach to events.
+ALTER TABLE external_items ADD COLUMN IF NOT EXISTS attachments_fetched SMALLINT NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS external_attachments (
+  id          VARCHAR(36) COLLATE "C" PRIMARY KEY,
+  item_id     VARCHAR(36) COLLATE "C" NOT NULL REFERENCES external_items(id) ON DELETE CASCADE,
+  position    INT          NOT NULL,
+  name        VARCHAR(300) NOT NULL,
+  mime_type   VARCHAR(150),
+  byte_size   INT          NOT NULL,
+  data        BYTEA        NOT NULL,
+  created_at  TIMESTAMPTZ(3) NOT NULL,
+  UNIQUE (item_id, position)
+);
+
+CREATE TABLE IF NOT EXISTS event_attachments (
+  id           VARCHAR(36) COLLATE "C" PRIMARY KEY,
+  event_id     VARCHAR(36) COLLATE "C" NOT NULL REFERENCES events(id),
+  name         VARCHAR(300) NOT NULL,
+  mime_type    VARCHAR(150),
+  byte_size    INT          NOT NULL,
+  data         BYTEA        NOT NULL,
+  uploaded_by  VARCHAR(36) COLLATE "C" NOT NULL,
+  created_at   TIMESTAMPTZ(3) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_event_attachments ON event_attachments (event_id, created_at);
+
+ALTER TABLE external_attachments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE event_attachments    ENABLE ROW LEVEL SECURITY;
