@@ -6,7 +6,7 @@ import { useSession } from '../auth/SessionContext';
 import Layout from '../components/Layout';
 import { EventAttachmentList } from '../components/Attachments';
 import ScheduleTimeline from '../components/ScheduleTimeline';
-import { Avatar, Badge, ConfirmDialog, ErrorBanner, Field, Loading, useLoader } from '../components/ui';
+import { Avatar, Badge, ConfirmDialog, ErrorBanner, EventBanner, Field, Loading, useLoader } from '../components/ui';
 import { formatKst, formatKstRange } from '../lib/format';
 import { AVAILABILITY_LABELS, CATEGORY_LABELS, ENROLLMENT_LABELS, MODE_LABELS, languageText, seatsText } from '../lib/labels';
 import type { Conflict, EventDetail, OwnEnrollment, Visibility } from '../types/api';
@@ -38,7 +38,7 @@ function EnrollmentPanel({ event, enrollment, onChanged }: { event: EventDetail;
             </button>
           </>
         ) : (
-          <p className="notice">Cancellation closed at {formatKst(enrollment.cancellationCutoff)} (00:00 KST on the event date). Contact the organizer at {event.contactEmail} if needed.</p>
+          <p className="notice">Cancellation closed at {formatKst(enrollment.cancellationCutoff)} (00:00 KST on the event date).{event.contactEmail ? ` Contact the organizer at ${event.contactEmail} if needed.` : ' Contact the organizer if needed.'}</p>
         )
       )}
       <p className="small"><Link to={`/my-events/${enrollment.id}`}>Manage in My Events</Link></p>
@@ -146,10 +146,12 @@ function RegistrationForm({ event, defaultVisibility, onDone }: { event: EventDe
         onCancel={() => setConflicts(null)}
         onConfirm={() => submit(true)}
       >
-        <p>This event overlaps with events you are registered for:</p>
+        <p>This event overlaps with events you are registered or waitlisted for:</p>
         {conflicts && <ScheduleTimeline focusId={event.id} events={[
           { id: event.id, title: event.title, startAt: event.startAt, endAt: event.endAt },
-          ...conflicts.map((c) => ({ id: c.eventId, title: c.title, startAt: c.startAt, endAt: c.endAt })),
+          ...conflicts.map((c) => ({
+            id: c.eventId, title: c.status === 'WAITLISTED' ? `${c.title} (waitlisted)` : c.title, startAt: c.startAt, endAt: c.endAt,
+          })),
         ]} />}
         <p>You can still continue. Overlaps are a warning, not a restriction.</p>
       </ConfirmDialog>
@@ -189,7 +191,7 @@ export default function EventDetailPage() {
             {data.state === 'CANCELLED' && (
               <div className="notice" role="status"><strong>This event was cancelled.</strong>{data.cancellationReason ? ` Reason: ${data.cancellationReason}` : ''} This page is read-only.</div>
             )}
-            {data.imageUrl && <img className="detail-image" src={data.imageUrl} alt={data.imageAlt ?? ''} />}
+            <EventBanner className="detail-image" url={data.imageUrl} alt={data.imageAlt} title={data.title} caption={data.organization.name} />
             <p className="organizer">{data.organization.name}</p>
             <h1>{data.title}</h1>
             <p><Badge tone={data.availability === 'OPEN' ? 'ok' : data.availability === 'FULL' ? 'warn' : 'muted'}>{AVAILABILITY_LABELS[data.availability]}</Badge></p>
@@ -197,15 +199,23 @@ export default function EventDetailPage() {
               <div><dt>When</dt><dd>{formatKstRange(data.startAt, data.endAt)}</dd></div>
               <div><dt>Mode</dt><dd>{MODE_LABELS[data.mode]}</dd></div>
               {data.venue && data.mode !== 'ONLINE' && <div><dt>Venue</dt><dd>{data.venue}</dd></div>}
-              {data.meetingUrl && data.mode !== 'IN_PERSON' && (
+              {data.meetingUrlStatus === 'AVAILABLE' && data.meetingUrl && (
                 <div><dt>Meeting link</dt><dd><a href={data.meetingUrl} target="_blank" rel="noopener noreferrer nofollow">{data.meetingUrl}</a></dd></div>
+              )}
+              {data.meetingUrlStatus === 'REGISTERED_ONLY' && (
+                <div><dt>Meeting link</dt><dd className="muted">Shown here and emailed once you are registered.</dd></div>
+              )}
+              {data.meetingUrlStatus === 'NOT_SET' && (
+                <div><dt>Meeting link</dt><dd className="muted">Not shared yet. Registered and waitlisted students are emailed when it is added.</dd></div>
               )}
               <div><dt>Category</dt><dd>{CATEGORY_LABELS[data.category]}</dd></div>
               <div><dt>Language</dt><dd>{languageText(data.language, data.languageLabel)}</dd></div>
               <div><dt>Capacity</dt><dd>{seatsText(data)}</dd></div>
               <div><dt>Register before</dt><dd>{formatKst(data.registrationDeadline)}</dd></div>
               {data.cancellationCutoff && <div><dt>Cancellation closes</dt><dd>{formatKst(data.cancellationCutoff)}</dd></div>}
-              <div><dt>Contact</dt><dd><a href={`mailto:${data.contactEmail}`}>{data.contactEmail}</a>{data.contactText ? ` · ${data.contactText}` : ''}</dd></div>
+              {(data.contactEmail || data.contactText) && (
+                <div><dt>Contact</dt><dd>{data.contactEmail && <a href={`mailto:${data.contactEmail}`}>{data.contactEmail}</a>}{data.contactEmail && data.contactText ? ' · ' : ''}{data.contactText}</dd></div>
+              )}
               {data.tags && <div><dt>Tags</dt><dd>{data.tags}</dd></div>}
             </dl>
             <h2 className="h-small">About this event</h2>

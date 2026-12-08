@@ -117,12 +117,16 @@ export interface EventDetail extends CapacityInfo {
   languageLabel: string | null;
   mode: Mode;
   venue: string | null;
+  /** Only sent to Registered students and the event's managers; see meetingUrlStatus. */
   meetingUrl: string | null;
+  /** null for in-person events. */
+  meetingUrlStatus: 'AVAILABLE' | 'REGISTERED_ONLY' | 'NOT_SET' | null;
   location: string;
   startAt: string;
   endAt: string;
   registrationDeadline: string;
-  contactEmail: string;
+  /** The event's contact email, or the organization's when the organizer left it blank. */
+  contactEmail: string | null;
   contactText: string | null;
   imageUrl: string | null;
   imageAlt: string | null;
@@ -152,7 +156,7 @@ export interface EventTombstone {
   deletedAt: string;
 }
 
-export interface Conflict { eventId: string; title: string; startAt: string; endAt: string }
+export interface Conflict { eventId: string; title: string; startAt: string; endAt: string; status: 'REGISTERED' | 'WAITLISTED' }
 
 export interface EditorEvent extends CapacityInfo {
   attachments: FileAttachment[];
@@ -171,6 +175,8 @@ export interface EditorEvent extends CapacityInfo {
   endAt: string | null;
   registrationDeadline: string | null;
   contactEmail: string | null;
+  /** Used for students when contactEmail is blank. */
+  organizationContactEmail: string | null;
   contactText: string | null;
   imageId: string | null;
   imageUrl: string | null;

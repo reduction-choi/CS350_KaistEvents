@@ -5,8 +5,8 @@ import { formatKst, iso } from '../lib/time.js';
 import { FieldErrors, badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { isEmail, isHttpsUrl, isId, isString, len, listParam, optionalText, parseInstant, parsePage } from '../lib/validate.js';
 import {
-  CATEGORIES, EVENT_SELECT, LANGUAGES, MODES, completedSnapshot, effectiveState, loadQuestions, locationText,
-  serializeEventForEditor,
+  CATEGORIES, EVENT_SELECT, LANGUAGES, MODES, completedSnapshot, defaultRegistrationDeadline, effectiveState, loadQuestions,
+  locationText, serializeEventForEditor,
 } from './eventCommon.js';
 import { requireActiveAssignment } from './organizationService.js';
 import { listEventAttachments } from './eventAttachmentService.js';
@@ -100,7 +100,7 @@ function parseEventFields(body, errors) {
   for (const key of ['startAt', 'endAt', 'registrationDeadline']) {
     if (!(key in body)) continue;
     const value = parseInstant(body[key]);
-    if (value === undefined) errors.add(key, 'Enter a valid date and time.');
+    if (value === undefined) errors.add(key, 'Enter a valid date and time between 2000 and 2100.');
     else out[FIELD_COLUMNS[key]] = value;
   }
   if ('imageId' in body) {
@@ -113,7 +113,15 @@ function parseEventFields(body, errors) {
 
 const t = (value) => (value ? new Date(value).getTime() : null);
 
-/** Full publication validation (REQ-EVENT-03..09). */
+/**
+ * Full publication validation (REQ-EVENT-03..09).
+ * Optional at publication (client decision #8 and team review, Dec 2026):
+ *  - image and image description: without an image the default banner is shown;
+ *  - meeting URL for online/hybrid events: it can be added later, and adding it emails participants;
+ *  - contact email: the organization's contact email is used when blank;
+ *  - registration deadline: publish() fills in the event start when blank.
+ * Values that are given are still checked.
+ */
 async function validatePublishable(tx, ev, errors) {
   if (!ev.title || len(ev.title) > 160) errors.add('title', 'Title must be 1 to 160 characters.');
   if (!ev.description) errors.add('description', 'Description is required.');
@@ -122,21 +130,21 @@ async function validatePublishable(tx, ev, errors) {
   if (ev.language === 'OTHER' && !ev.language_label) errors.add('languageLabel', 'Name the language.');
   if (!MODES.includes(ev.mode)) errors.add('mode', 'Choose in-person, online or hybrid.');
   if ((ev.mode === 'IN_PERSON' || ev.mode === 'HYBRID') && !ev.venue) errors.add('venue', 'A venue is required for in-person and hybrid events.');
-  if ((ev.mode === 'ONLINE' || ev.mode === 'HYBRID') && !ev.meeting_url) errors.add('meetingUrl', 'An HTTPS meeting URL is required for online and hybrid events.');
+  if (ev.meeting_url && !isHttpsUrl(ev.meeting_url)) errors.add('meetingUrl', 'Enter a valid HTTPS meeting URL.');
   if (!ev.unlimited && !(Number.isInteger(ev.capacity) && ev.capacity >= 1 && ev.capacity <= 10000)) {
     errors.add('capacity', 'Enter a capacity from 1 to 10000 or choose Unlimited.');
   }
   if (!ev.start_at) errors.add('startAt', 'Start date and time are required.');
   if (!ev.end_at) errors.add('endAt', 'End date and time are required.');
   if (ev.start_at && ev.end_at && t(ev.start_at) >= t(ev.end_at)) errors.add('endAt', 'The end must be after the start.');
-  if (!ev.registration_deadline) errors.add('registrationDeadline', 'A registration deadline is required.');
   if (ev.registration_deadline && ev.start_at && t(ev.registration_deadline) > t(ev.start_at)) {
     errors.add('registrationDeadline', 'The registration deadline must be no later than the event start.');
   }
-  if (!ev.contact_email || !isEmail(ev.contact_email)) errors.add('contactEmail', 'A valid contact email is required.');
-  if (!ev.image_id) errors.add('imageId', 'An event image is required.');
-  else if (!(await tx.one('SELECT id FROM images WHERE id = ?', [ev.image_id]))) errors.add('imageId', 'Upload the image again.');
-  if (!ev.image_alt) errors.add('imageAlt', 'Describe the image (1 to 200 characters).');
+  if (ev.contact_email && !isEmail(ev.contact_email)) errors.add('contactEmail', 'Enter a valid email address.');
+  if (!ev.contact_email && !ev.organization_contact_email) {
+    errors.add('contactEmail', 'Your organization has no contact email on file, so enter one here.');
+  }
+  if (ev.image_id && !(await tx.one('SELECT id FROM images WHERE id = ?', [ev.image_id]))) errors.add('imageId', 'Upload the image again.');
 }
 
 /* ------------------------------------------------------------ authorization */
@@ -276,6 +284,16 @@ function diff(before, after) {
   return changes;
 }
 
+/**
+ * "- Field: before → after" lines for the change email. The meeting URL itself goes only to
+ * Registered students; waitlisted students are told that it changed (client decision #2).
+ */
+export function changeLines(columns, changes, { showMeetingUrl }) {
+  return columns.map((c) => (c === 'meeting_url' && !showMeetingUrl
+    ? `- ${LABELS[c]}: updated (the link is shared once you are registered)`
+    : `- ${LABELS[c]}: ${displayValue(c, changes[c].before)} → ${displayValue(c, changes[c].after)}`));
+}
+
 function displayValue(column, value) {
   if (value === null || value === undefined || value === '') return '(none)';
   if (['start_at', 'end_at', 'registration_deadline'].includes(column)) return formatKst(value);
@@ -297,6 +315,10 @@ export async function updateEvent(actor, id, body) {
     const errors = new FieldErrors();
     const patch = parseEventFields(body ?? {}, errors);
     errors.throwIfAny();
+    if (state !== 'DRAFT' && 'registration_deadline' in patch && patch.registration_deadline === null) {
+      // a published event always needs a deadline; blank means "until the event starts"
+      patch.registration_deadline = defaultRegistrationDeadline({ start_at: patch.start_at ?? event.start_at });
+    }
     const changes = diff(event, patch);
     if (Object.keys(changes).length === 0) return { id, changed: false };
 
@@ -348,12 +370,12 @@ export async function updateEvent(actor, id, body) {
     const critical = columns.filter((c) => CRITICAL.includes(c));
     if (critical.length) {
       const recipients = await tx.q(
-        `SELECT en.id, en.user_id, u.email FROM enrollments en JOIN users u ON u.id = en.user_id
+        `SELECT en.id, en.user_id, en.status, u.email FROM enrollments en JOIN users u ON u.id = en.user_id
           WHERE en.event_id = ? AND en.status IN ('REGISTERED','WAITLISTED')`,
         [id],
       );
-      const lines = critical.map((c) => `- ${LABELS[c]}: ${displayValue(c, changes[c].before)} → ${displayValue(c, changes[c].after)}`);
       for (const r of recipients) {
+        const lines = changeLines(critical, changes, { showMeetingUrl: r.status === 'REGISTERED' });
         await enqueueEmail(tx, {
           to: r.email,
           userId: r.user_id,
@@ -445,6 +467,8 @@ export async function publish(actor, id, body) {
     if (!event.organization_active) throw forbidden('This organization is inactive.', 'ORGANIZATION_INACTIVE');
     checkRevision(event, body);
     if (event.state !== 'DRAFT') throw conflict('NOT_DRAFT', 'Only drafts can be published.');
+    const deadlineDefaulted = !event.registration_deadline && Boolean(event.start_at);
+    if (deadlineDefaulted) event.registration_deadline = defaultRegistrationDeadline(event);
     const errors = new FieldErrors();
     await validatePublishable(tx, event, errors);
     if (event.start_at && t(event.start_at) <= at.getTime()) errors.add('startAt', 'The start must be in the future.');
@@ -453,8 +477,8 @@ export async function publish(actor, id, body) {
     }
     errors.throwIfAny('The event cannot be published yet. Fix the highlighted fields.');
     await tx.q(
-      `UPDATE events SET state = 'PUBLISHED', published_at = ?, revision = revision + 1, updated_at = ? WHERE id = ?`,
-      [at, at, id],
+      `UPDATE events SET state = 'PUBLISHED', published_at = ?, registration_deadline = ?, revision = revision + 1, updated_at = ? WHERE id = ?`,
+      [at, event.registration_deadline, at, id],
     );
     await audit(tx, { actorId: actor.user.id, action: 'EVENT_PUBLISH', targetType: 'EVENT', targetId: id });
   });

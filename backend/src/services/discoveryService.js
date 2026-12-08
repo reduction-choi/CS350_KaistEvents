@@ -5,7 +5,7 @@ import { FieldErrors, notFound } from '../lib/errors.js';
 import { isId, isString, listParam, parsePage } from '../lib/validate.js';
 import {
   CATEGORIES, EVENT_SELECT, LANGUAGES, acceptsRegistration, availability, capacityInfo, effectiveState,
-  imageUrl, loadQuestions, locationText, serializeEventCard, serializeQuestion,
+  contactEmailFor, imageAltText, imageUrl, loadQuestions, locationText, serializeEventCard, serializeQuestion,
 } from './eventCommon.js';
 import { friendsAttending } from './socialService.js';
 import { serializeOwnEnrollment } from './enrollmentService.js';
@@ -145,6 +145,11 @@ export async function eventDetail(viewer, eventId) {
   const friends = state === 'COMPLETED' || state === 'CANCELLED' ? [] : await friendsAttending(db, viewer.id, event.id);
   const myEnrollment = ownLatest ? await serializeOwnEnrollment(db, ownLatest, event, at) : null;
   const canRegister = acceptsRegistration(event, at) && !(myEnrollment && ['REGISTERED', 'WAITLISTED'].includes(myEnrollment.status));
+  // the meeting URL is for Registered students and the event's managers only (client decision #2)
+  const online = event.mode === 'ONLINE' || event.mode === 'HYBRID';
+  const showMeetingUrl = manager || myEnrollment?.status === 'REGISTERED';
+  let meetingUrlStatus = null;
+  if (online) meetingUrlStatus = !event.meeting_url ? 'NOT_SET' : showMeetingUrl ? 'AVAILABLE' : 'REGISTERED_ONLY';
 
   return {
     id: event.id,
@@ -158,15 +163,16 @@ export async function eventDetail(viewer, eventId) {
     languageLabel: event.language_label,
     mode: event.mode,
     venue: event.venue,
-    meetingUrl: event.meeting_url,
+    meetingUrl: meetingUrlStatus === 'AVAILABLE' ? event.meeting_url : null,
+    meetingUrlStatus,
     location: locationText(event),
     startAt: iso(event.start_at),
     endAt: iso(event.end_at),
     registrationDeadline: iso(event.registration_deadline),
-    contactEmail: event.contact_email,
+    contactEmail: contactEmailFor(event),
     contactText: event.contact_text,
     imageUrl: imageUrl(event.image_id),
-    imageAlt: event.image_alt,
+    imageAlt: imageAltText(event),
     state,
     availability: availability(event, at),
     cancelledAt: iso(event.cancelled_at),

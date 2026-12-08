@@ -39,7 +39,10 @@ async function resetDatabase() {
   const pg = (await import('pg')).default;
   const client = new pg.Client({ connectionString: TEST_URL });
   await client.connect();
-  const tables = ['audit_records', 'announcements', 'email_jobs', 'blocks', 'friendships', 'friend_requests',
+  // newest tables first: the KAIST feed and attachment tables must be dropped too, or rows
+  // (e.g. email_blocklist patterns) survive into the next run and make it fail
+  const tables = ['event_attachments', 'external_attachments', 'feed_preferences', 'email_blocklist', 'external_sync_runs',
+    'external_skipped', 'external_items', 'audit_records', 'announcements', 'email_jobs', 'blocks', 'friendships', 'friend_requests',
     'enrollment_answers', 'enrollments', 'registration_questions', 'event_revisions', 'events', 'organizer_assignments',
     'organizer_applications', 'login_failures', 'verification_codes', 'sessions', 'users', 'organizations', 'images'];
   await client.query(`DROP TABLE IF EXISTS ${tables.join(', ')} CASCADE`);
@@ -280,7 +283,10 @@ describe('KAIST Events API (PostgreSQL)', { skip }, () => {
     assert.equal(draft.status, 201);
     const incomplete = await call(organizer, 'POST', `/organizer/events/${draft.body.id}/publish`, { revision: draft.body.revision });
     assert.equal(incomplete.status, 400);
-    assert.ok(incomplete.body.fieldErrors.description && incomplete.body.fieldErrors.imageId);
+    assert.ok(incomplete.body.fieldErrors.description);
+    for (const optional of ['imageId', 'imageAlt', 'contactEmail', 'registrationDeadline', 'meetingUrl']) {
+      assert.equal(incomplete.body.fieldErrors[optional], undefined, `${optional} is optional`);
+    }
 
     const online = await call(organizer, 'PATCH', `/organizer/events/${draft.body.id}`, {
       revision: draft.body.revision, mode: 'ONLINE', startAt: at(DAY), endAt: at(DAY - HOUR),
@@ -288,7 +294,7 @@ describe('KAIST Events API (PostgreSQL)', { skip }, () => {
     assert.equal(online.status, 200);
     const pub2 = await call(organizer, 'POST', `/organizer/events/${draft.body.id}/publish`, { revision: online.body.revision });
     assert.equal(pub2.status, 400);
-    assert.ok(pub2.body.fieldErrors.meetingUrl, 'online event without URL rejected');
+    assert.equal(pub2.body.fieldErrors.meetingUrl, undefined, 'online event may be published before the link is known');
     assert.ok(pub2.body.fieldErrors.endAt, 'end before start rejected');
 
     const stale = await call(organizer, 'PATCH', `/organizer/events/${draft.body.id}`, { revision: draft.body.revision, title: 'x' });
@@ -452,6 +458,97 @@ describe('KAIST Events API (PostgreSQL)', { skip }, () => {
     const unlimited = await call(organizer, 'PATCH', `/organizer/events/${event.id}`, { revision: up.body.revision, unlimited: true });
     assert.equal(unlimited.body.registeredCount, 4);
     assert.equal(unlimited.body.waitlistedCount, 0);
+  });
+
+  test('Optional event fields: defaults, meeting URL only for Registered, waitlisted overlaps', async () => {
+    setNow('2027-09-01T03:00:00.000Z');
+    const { organizer, org } = await makeOrganizer();
+    // no image, image description, meeting URL, contact email or registration deadline
+    const draft = await call(organizer, 'POST', '/organizer/events', {
+      organizationId: org.id, title: 'Minimal online talk', description: 'Talk', category: 'SEMINAR', language: 'ENGLISH',
+      mode: 'ONLINE', capacity: 1, unlimited: false, startAt: at(3 * DAY), endAt: at(3 * DAY + HOUR),
+    });
+    assert.equal(draft.status, 201, JSON.stringify(draft.body));
+    const published = await call(organizer, 'POST', `/organizer/events/${draft.body.id}/publish`, { revision: draft.body.revision });
+    assert.equal(published.status, 200, JSON.stringify(published.body));
+    assert.equal(published.body.registrationDeadline, published.body.startAt, 'deadline defaults to the start');
+    assert.equal(published.body.imageUrl, null);
+
+    const seated = await makeUser({ name: 'Seated' });
+    const waiting = await makeUser({ name: 'Waiting' });
+    const outsider = await makeUser({ name: 'Outsider' });
+    assert.equal((await call(seated, 'POST', `/events/${draft.body.id}/registrations`, {})).status, 201);
+    assert.equal((await call(waiting, 'POST', `/events/${draft.body.id}/registrations`, {})).status, 201);
+
+    const view = (await call(outsider, 'GET', `/events/${draft.body.id}`)).body;
+    assert.equal(view.contactEmail, 'club@kaist.ac.kr', 'organization contact email is the fallback');
+    assert.equal(view.meetingUrlStatus, 'NOT_SET');
+    assert.equal(view.imageAlt, null);
+
+    const withUrl = await call(organizer, 'PATCH', `/organizer/events/${draft.body.id}`, {
+      revision: published.body.revision, meetingUrl: 'https://zoom.us/j/123',
+    });
+    assert.equal(withUrl.status, 200, JSON.stringify(withUrl.body));
+    const forSeated = (await call(seated, 'GET', `/events/${draft.body.id}`)).body;
+    assert.equal(forSeated.meetingUrl, 'https://zoom.us/j/123');
+    assert.equal(forSeated.meetingUrlStatus, 'AVAILABLE');
+    for (const viewer of [waiting, outsider]) {
+      const other = (await call(viewer, 'GET', `/events/${draft.body.id}`)).body;
+      assert.equal(other.meetingUrl, null, 'waitlisted and other students do not get the link');
+      assert.equal(other.meetingUrlStatus, 'REGISTERED_ONLY');
+      assert.equal(other.location, 'Online');
+    }
+    const feed = await call(outsider, 'GET', '/events?q=minimal online talk');
+    assert.ok(!JSON.stringify(feed.body).includes('zoom.us'), 'Discover cards never include the link');
+    const [seatedMail] = await emailsFor(seated.email, 'EVENT_CHANGE');
+    const [waitingMail] = await emailsFor(waiting.email, 'EVENT_CHANGE');
+    assert.ok(seatedMail.text_body.includes('https://zoom.us/j/123'));
+    assert.ok(!waitingMail.text_body.includes('zoom.us'), 'change email hides the link from the waitlist');
+
+    // overlap with a waitlist entry is warned about too (client decision #6)
+    const overlapping = await publishEvent(organizer, org, { capacity: 5, startAt: at(3 * DAY + 30 * 60_000), endAt: at(3 * DAY + 2 * HOUR) });
+    const warn = await call(waiting, 'POST', `/events/${overlapping.id}/registrations`, {});
+    assert.equal(warn.status, 409);
+    assert.equal(warn.body.code, 'CONFLICT_ACK_REQUIRED');
+    assert.equal(warn.body.conflicts[0].status, 'WAITLISTED');
+
+    // a bad optional value is still rejected
+    const bad = await call(organizer, 'PATCH', `/organizer/events/${draft.body.id}`, { revision: withUrl.body.revision, contactEmail: 'nope' });
+    assert.equal(bad.status, 400);
+    assert.ok(bad.body.fieldErrors.contactEmail);
+  });
+
+  test('Malformed input gets 4xx, never 500: null characters, bad dates, long values, bad paths', async () => {
+    const { organizer, org } = await makeOrganizer();
+    const u = await makeUser({ name: 'Odd Input' });
+    // U+0000 cannot be stored by PostgreSQL
+    for (const [who, method, path, body] of [
+      [u, 'PATCH', '/auth/me', { name: 'A\u0000B' }],
+      [organizer, 'POST', '/organizer/events', { organizationId: org.id, title: 'T', description: 'x\u0000' }],
+      [u, 'PUT', '/kaist-feed/preferences', { includeKeywords: ['\u0000'], excludeKeywords: [] }],
+      [u, 'GET', '/events?q=%00', undefined],
+    ]) {
+      const r = await call(who, method, path, body);
+      assert.equal(r.status, 400, `${method} ${path}`);
+      assert.equal(r.body.code, 'INVALID_CHARACTERS');
+    }
+    // dates JavaScript would accept but are not real or storable
+    for (const bad of ['2026-02-30T10:00:00Z', '2027', '12345', '9999-12-31T00:00:00Z', '0001-01-01T00:00:00Z', '2027-03-10T24:00:00Z']) {
+      const r = await call(organizer, 'POST', '/organizer/events', { organizationId: org.id, title: 'Bad date', startAt: bad });
+      assert.equal(r.status, 400, bad);
+      assert.ok(r.body.fieldErrors.startAt, bad);
+    }
+    const kst = await call(organizer, 'POST', '/organizer/events', { organizationId: org.id, title: 'KST offset', startAt: '2027-05-01T10:00+09:00' });
+    assert.equal(kst.status, 201);
+    assert.equal(kst.body.startAt, '2027-05-01T01:00:00.000Z');
+    // values longer than their columns
+    const longReason = await call(admin, 'POST', `/admin/organizations/${org.id}/deactivate`, { reason: 'x'.repeat(1001) });
+    assert.equal(longReason.status, 400);
+    const longEmail = await call(null, 'POST', '/auth/login', { email: `${'x'.repeat(300)}@kaist.ac.kr`, password: 'whatever pw 12' });
+    assert.equal(longEmail.status, 401);
+    // malformed path parameters
+    assert.equal((await call(admin, 'POST', '/admin/email-jobs/not-an-id/retry', {})).status, 404);
+    assert.equal((await call(u, 'GET', '/events/%E0%A4%A')).status, 400);
   });
 
   test('AT-13: overlap warning requires acknowledgement; touching intervals do not overlap', async () => {

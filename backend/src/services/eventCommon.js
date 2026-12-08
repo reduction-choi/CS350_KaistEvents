@@ -9,7 +9,7 @@ export const MODES = ['IN_PERSON', 'ONLINE', 'HYBRID'];
 
 export const EVENT_SELECT = `
   SELECT e.*, o.name AS organization_name, o.type AS organization_type, o.affiliation_id AS organization_affiliation_id,
-         o.active AS organization_active,
+         o.active AS organization_active, o.contact_email AS organization_contact_email,
          (SELECT COUNT(*) FROM enrollments x WHERE x.event_id = e.id AND x.status = 'REGISTERED') AS registered_count,
          (SELECT COUNT(*) FROM enrollments x WHERE x.event_id = e.id AND x.status = 'WAITLISTED') AS waitlisted_count
     FROM events e JOIN organizations o ON o.id = e.organization_id`;
@@ -34,14 +34,30 @@ export function acceptsRegistration(event, at) {
     && at < new Date(event.start_at);
 }
 
+/**
+ * Short location for cards, lists, friends' activity and snapshots. It never contains the
+ * meeting URL: that link is only shown to Registered students (client decision #2).
+ */
 export function locationText(event) {
   const parts = [];
   if (event.mode !== 'ONLINE' && event.venue) parts.push(event.venue);
-  if (event.mode !== 'IN_PERSON' && event.meeting_url) parts.push(`Online: ${event.meeting_url}`);
-  return parts.join(' · ') || (event.mode === 'ONLINE' ? 'Online' : '');
+  if (event.mode === 'ONLINE' || event.mode === 'HYBRID') parts.push('Online');
+  return parts.join(' · ');
 }
 
 export const imageUrl = (id) => (id ? `/api/images/${id}` : null);
+
+/** Alt text for an uploaded image; organizers may leave it blank (client decision #8). */
+export function imageAltText(event) {
+  if (!event.image_id) return null;
+  return event.image_alt || `Event image for ${event.title}`;
+}
+
+/** Contact address shown to students: the event's own, otherwise the organization's. */
+export const contactEmailFor = (event) => event.contact_email || event.organization_contact_email || null;
+
+/** Registration closes at the event start when the organizer sets no separate deadline. */
+export const defaultRegistrationDeadline = (event) => event.registration_deadline ?? event.start_at ?? null;
 
 export function capacityInfo(event) {
   const registered = Number(event.registered_count ?? 0);
@@ -84,7 +100,7 @@ export function serializeEventCard(event, at) {
     mode: event.mode,
     location: locationText(event),
     imageUrl: imageUrl(event.image_id),
-    imageAlt: event.image_alt,
+    imageAlt: imageAltText(event),
     state: effectiveState(event, at),
     availability: availability(event, at),
     ...capacityInfo(event),
@@ -111,6 +127,7 @@ export function serializeEventForEditor(event, questions, at) {
     endAt: iso(event.end_at),
     registrationDeadline: iso(event.registration_deadline),
     contactEmail: event.contact_email,
+    organizationContactEmail: event.organization_contact_email ?? null,
     contactText: event.contact_text,
     imageId: event.image_id,
     imageUrl: imageUrl(event.image_id),

@@ -188,6 +188,8 @@ export async function login(body, sourceIp) {
   const email = normalizeEmail(body?.email);
   const password = isString(body?.password) ? body.password : '';
   const ip = String(sourceIp ?? 'unknown').slice(0, 64);
+  // no real address is longer than 254 characters (and login_failures.email holds at most 254)
+  if (email.length > 254) throw new HttpError(401, 'INVALID_CREDENTIALS', 'The email or password is incorrect.');
   const windowStart = new Date(now().getTime() - LOGIN_WINDOW_MS);
   const failures = await db.q(
     'SELECT created_at FROM login_failures WHERE email = ? AND source_ip = ? AND created_at > ? ORDER BY created_at',

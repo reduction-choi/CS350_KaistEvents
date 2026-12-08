@@ -31,7 +31,7 @@ export default function ParticipantsPage({ scope = 'organizer' }: { scope?: Host
         <>
           <h1>{data.event.title}</h1>
           <p className="muted">{data.event.organization.name} · {formatKstRange(data.event.startAt, data.event.endAt)} · <Badge tone="info">{STATE_LABELS[data.event.state]}</Badge></p>
-          <p>{data.event.registeredCount} registered · {data.event.waitlistedCount} waitlisted · {data.event.unlimited ? 'Unlimited capacity' : `capacity ${data.event.capacity}`}</p>
+          <p>{data.event.registeredCount} registered · {data.event.waitlistedCount} waitlisted · {data.event.unlimited ? 'Unlimited capacity' : `capacity ${data.event.capacity ?? '—'}`}</p>
           {(data.event.state === 'COMPLETED' || data.event.state === 'CANCELLED') && (
             <p className="notice">Read-only snapshot. Outcomes reflect final enrollment status, not verified attendance.</p>
           )}

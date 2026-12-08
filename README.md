@@ -286,7 +286,7 @@ kaist-events/
 | 429 | `RATE_LIMITED` | 코드 재요청 60초 간격·시간당 5회, 로그인 15분 내 5회 실패 시 잠금 (`retryAfterSeconds`) |
 | 503 | `SERVICE_UNAVAILABLE` | DB 등 장애 (부분 저장 없음, 재시도 가능) |
 
-주요 409 code: `CONFLICT_ACK_REQUIRED`(일정 겹침, `conflicts` 포함), `CUTOFF_ACK_REQUIRED`(취소 마감 후 신청 확인 필요), `CUTOFF_PASSED`, `REGISTRATION_CLOSED`, `STALE_REVISION`(`currentRevision` 포함), `FORM_LOCKED`, `READ_ONLY`, `EVENT_STARTED`, `VACANCY_CONFLICT`, `APPLICATION_PENDING`, `ALREADY_FRIENDS`.
+주요 409 code: `CONFLICT_ACK_REQUIRED`(Registered·Waitlisted 행사와 일정 겹침, `conflicts[].status` 포함), `CUTOFF_ACK_REQUIRED`(취소 마감 후 신청 확인 필요), `CUTOFF_PASSED`, `REGISTRATION_CLOSED`, `STALE_REVISION`(`currentRevision` 포함), `FORM_LOCKED`, `READ_ONLY`, `EVENT_STARTED`, `VACANCY_CONFLICT`, `APPLICATION_PENDING`, `ALREADY_FRIENDS`.
 
 열거형 값:
 - 카테고리 `ACADEMIC, CAREER, CLUB, SPORTS, CULTURE, SOCIAL, SEMINAR, WORKSHOP, COMPETITION, OTHER`
@@ -392,6 +392,10 @@ curl -b ck.txt -H "X-Requested-With: KAISTEvents" -H "Content-Type: application/
 | GET | `/organizer/events/:id/participants?status=REGISTERED\|WAITLISTED\|CANCELLED&page=` | – | 이름·이메일·시간·공개 범위·답변 (읽기 전용) |
 
 행사 필드: `title, description, category, tags, language, languageLabel, mode, venue, meetingUrl, capacity(1~10000) 또는 unlimited: true, startAt, endAt, registrationDeadline, contactEmail, contactText, imageId, imageAlt`
+
+게시할 때 필수: `title, description, category, language(OTHER면 languageLabel), mode, venue(대면·하이브리드), capacity 또는 unlimited, startAt, endAt`.
+선택: `imageId·imageAlt`(없으면 기본 배너, alt 비우면 "Event image for <제목>"), `meetingUrl`(나중에 추가 가능, 추가 시 참가자에게 메일), `contactEmail`(비우면 조직 연락처 사용), `registrationDeadline`(비우면 행사 시작 시각), `tags, contactText`. 입력한 값은 형식 검사를 그대로 받습니다.
+미팅 URL은 Registered 학생과 담당 주최자·Admin에게만 보입니다. 학생용 상세 응답의 `meetingUrlStatus`는 `AVAILABLE | REGISTERED_ONLY | NOT_SET | null(대면)`이고, 목록·친구 활동의 `location`에는 URL 대신 `Online`만 들어갑니다.
 
 ### 6-8. Admin (`/api/admin`, Admin 계정 필요)
 

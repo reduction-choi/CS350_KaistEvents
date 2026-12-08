@@ -5,23 +5,26 @@ import { cancellationCutoff, formatKst, iso } from '../lib/time.js';
 import { FieldErrors, conflict, forbidden, notFound } from '../lib/errors.js';
 import { isId, isString, len } from '../lib/validate.js';
 import { acceptsRegistration, effectiveState, loadQuestions } from './eventCommon.js';
-import { enqueueEmail, eventHeader, eventLink, queueReminders, suppressReminders } from './emailService.js';
+import { enqueueEmail, eventHeader, eventLink, meetingLinkLine, queueReminders, suppressReminders } from './emailService.js';
 
 const ACTIVE = ['REGISTERED', 'WAITLISTED'];
 
 /* ------------------------------------------------------------ helpers */
 
-/** Other Registered, noncancelled events overlapping [start, end) (REQ-REG-07). */
+/**
+ * Other Registered or Waitlisted, noncancelled events overlapping [start, end) (REQ-REG-07,
+ * extended by client decision #6: waitlist entries are compared too).
+ */
 export async function findConflicts(tx, userId, event) {
   const rows = await tx.q(
-    `SELECT e.id, e.title, e.start_at, e.end_at FROM enrollments en JOIN events e ON e.id = en.event_id
-      WHERE en.user_id = ? AND en.status = 'REGISTERED' AND e.id <> ?
+    `SELECT e.id, e.title, e.start_at, e.end_at, en.status FROM enrollments en JOIN events e ON e.id = en.event_id
+      WHERE en.user_id = ? AND en.status IN ('REGISTERED','WAITLISTED') AND e.id <> ?
         AND e.state <> 'CANCELLED' AND e.deleted_at IS NULL
         AND e.start_at < ? AND ? < e.end_at
       ORDER BY e.start_at`,
     [userId, event.id, event.end_at, event.start_at],
   );
-  return rows.map((r) => ({ eventId: r.id, title: r.title, startAt: iso(r.start_at), endAt: iso(r.end_at) }));
+  return rows.map((r) => ({ eventId: r.id, title: r.title, startAt: iso(r.start_at), endAt: iso(r.end_at), status: r.status }));
 }
 
 export async function waitlistPosition(tx, enrollment) {
@@ -142,7 +145,7 @@ export async function promoteWaitlist(tx, event) {
     );
     const conflicts = await findConflicts(tx, candidate.user_id, event);
     const advisory = conflicts.length
-      ? `\n\nNote: this event overlaps with your other registrations:\n${conflicts.map((c) => `- ${c.title} (${formatKst(c.startAt)} – ${formatKst(c.endAt)})`).join('\n')}\nYou remain registered; cancel one of them if needed before the cutoff.`
+      ? `\n\nNote: this event overlaps with your other registrations or waitlist entries:\n${conflicts.map((c) => `- ${c.title} (${formatKst(c.startAt)} – ${formatKst(c.endAt)})${c.status === 'WAITLISTED' ? ' [waitlisted]' : ''}`).join('\n')}\nYou remain registered; cancel one of them if needed before the cutoff.`
       : '';
     await enqueueEmail(tx, {
       to: candidate.email,
@@ -152,7 +155,7 @@ export async function promoteWaitlist(tx, event) {
       eventId: event.id,
       enrollmentId: candidate.id,
       subject: `You got a seat: ${event.title}`,
-      text: `A seat became available and you have been moved from the waitlist to Registered.\n\n${eventHeader(event)}\nCancellation is allowed until ${formatKst(cancellationCutoff(event.start_at))}.${advisory}\n\nDetails: ${eventLink(event.id)}`,
+      text: `A seat became available and you have been moved from the waitlist to Registered.\n\n${eventHeader(event)}${meetingLinkLine(event)}\nCancellation is allowed until ${formatKst(cancellationCutoff(event.start_at))}.${advisory}\n\nDetails: ${eventLink(event.id)}`,
     });
     await queueReminders(tx, { enrollmentId: candidate.id, user: { id: candidate.user_id, email: candidate.email }, event });
   }
@@ -194,7 +197,7 @@ export async function register(user, eventId, body) {
 
       const conflicts = await findConflicts(tx, user.id, event);
       if (conflicts.length && body?.acknowledgeConflicts !== true) {
-        throw conflict('CONFLICT_ACK_REQUIRED', 'This event overlaps with your other registrations.', { conflicts });
+        throw conflict('CONFLICT_ACK_REQUIRED', 'This event overlaps with events you are registered or waitlisted for.', { conflicts });
       }
       const cutoff = cancellationCutoff(event.start_at);
       if (at >= cutoff && body?.acknowledgeCutoff !== true) {
@@ -235,7 +238,7 @@ export async function register(user, eventId, body) {
         enrollmentId: id,
         subject: status === 'REGISTERED' ? `Registered: ${event.title}` : `Waitlisted: ${event.title}`,
         text: status === 'REGISTERED'
-          ? `You are registered for this event.\n\n${eventHeader(event)}\nCancellation is allowed until ${formatKst(cutoff)}.\n\nDetails: ${eventLink(event.id)}`
+          ? `You are registered for this event.\n\n${eventHeader(event)}${meetingLinkLine(event)}\nCancellation is allowed until ${formatKst(cutoff)}.\n\nDetails: ${eventLink(event.id)}`
           : `The event is full, so you joined the waitlist at position ${position}.\nA waitlist position does not guarantee a seat. You will be emailed if you are promoted.\n\n${eventHeader(event)}\n\nDetails: ${eventLink(event.id)}`,
       });
       if (status === 'REGISTERED') {

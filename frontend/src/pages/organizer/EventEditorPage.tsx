@@ -5,7 +5,7 @@ import { hostApi, imagesApi, organizerApi, type HostScope } from '../../api/endp
 import { useSession } from '../../auth/SessionContext';
 import Layout from '../../components/Layout';
 import { AttachmentsEditor } from '../../components/Attachments';
-import { Badge, ConfirmDialog, DateInput, ErrorBanner, Field, FileInput, Loading } from '../../components/ui';
+import { Badge, ConfirmDialog, DateInput, ErrorBanner, EventBanner, Field, FileInput, Loading } from '../../components/ui';
 import { formatKst, formatKstRange, fromKstInput, isKstInput, toKstInput } from '../../lib/format';
 import { CATEGORY_LABELS, LANGUAGE_LABELS, MODE_LABELS, STATE_LABELS, languageText } from '../../lib/labels';
 import type { Category, EditorEvent, Language, Mode, Question } from '../../types/api';
@@ -117,23 +117,24 @@ function QuestionsEditor({ event, scope, onSaved }: { event: EditorEvent; scope:
   );
 }
 
-function Preview({ f, orgName }: { f: FormState; orgName: string }) {
+function Preview({ f, orgName, orgEmail }: { f: FormState; orgName: string; orgEmail: string }) {
+  const online = f.mode === 'ONLINE' || f.mode === 'HYBRID';
   return (
     <article className="card detail-card preview" aria-label="Preview">
       <Badge tone="info">Preview – not yet saved</Badge>
-      {f.imageUrl && <img className="detail-image" src={f.imageUrl} alt={f.imageAlt} />}
+      <EventBanner className="detail-image" url={f.imageUrl} alt={f.imageAlt} title={f.title || 'Untitled event'} caption={orgName} />
       <p className="organizer">{orgName}</p>
       <h1>{f.title || 'Untitled event'}</h1>
       <dl className="my-event-meta">
         <div><dt>When</dt><dd>{formatKstRange(fromKstInput(f.startAt), fromKstInput(f.endAt))}</dd></div>
         <div><dt>Mode</dt><dd>{f.mode ? MODE_LABELS[f.mode as Mode] : '—'}</dd></div>
         {f.venue && <div><dt>Venue</dt><dd>{f.venue}</dd></div>}
-        {f.meetingUrl && <div><dt>Meeting link</dt><dd>{f.meetingUrl}</dd></div>}
+        {online && <div><dt>Meeting link</dt><dd>{f.meetingUrl ? `${f.meetingUrl} (shown to Registered students only)` : 'Not shared yet'}</dd></div>}
         <div><dt>Category</dt><dd>{f.category ? CATEGORY_LABELS[f.category as Category] : '—'}</dd></div>
         <div><dt>Language</dt><dd>{languageText((f.language || null) as Language | null, f.languageLabel)}</dd></div>
         <div><dt>Capacity</dt><dd>{f.unlimited ? 'Unlimited' : f.capacity || '—'}</dd></div>
-        <div><dt>Register before</dt><dd>{formatKst(fromKstInput(f.registrationDeadline))}</dd></div>
-        <div><dt>Contact</dt><dd>{f.contactEmail} {f.contactText}</dd></div>
+        <div><dt>Register before</dt><dd>{formatKst(fromKstInput(f.registrationDeadline || f.startAt))}</dd></div>
+        <div><dt>Contact</dt><dd>{f.contactEmail || orgEmail} {f.contactText}</dd></div>
       </dl>
       <p className="pre-wrap">{f.description}</p>
     </article>
@@ -244,6 +245,7 @@ export default function EventEditorPage({ scope = 'organizer' }: { scope?: HostS
 
   const backTo = scope === 'admin' ? '/admin/events' : `/organizer?org=${event?.organization.id ?? organizationId}`;
   const orgName = event?.organization.name ?? me?.organizerAssignments.find((a) => a.organization.id === organizationId)?.organization.name ?? '';
+  const orgEmail = event?.organizationContactEmail ?? '';
   const generalError = error && !(error instanceof ApiError && Object.keys(error.fieldErrors).length) ? errorMessage(error) : null;
   const disabled = readOnly || started;
 
@@ -283,7 +285,7 @@ export default function EventEditorPage({ scope = 'organizer' }: { scope?: HostS
         <button className={`btn ${preview ? 'primary' : 'ghost'}`} type="button" onClick={() => setPreview(true)} aria-pressed={preview}>Preview</button>
       </div>
 
-      {preview ? <Preview f={form} orgName={orgName} /> : (
+      {preview ? <Preview f={form} orgName={orgName} orgEmail={orgEmail} /> : (
         <form className="editor" noValidate onSubmit={(e) => { e.preventDefault(); onSave(); }}>
           <fieldset className="card stack" disabled={disabled}>
             <legend className="h-small">Event details</legend>
@@ -305,14 +307,18 @@ export default function EventEditorPage({ scope = 'organizer' }: { scope?: HostS
               <Field label="Starts (KST)" required error={fe.startAt}>{(p) => <DateInput control={p} withTime calendarLabel="Choose start date and time" value={form.startAt} onChange={(v) => set('startAt', v)} />}</Field>
               <Field label="Ends (KST)" required error={fe.endAt}>{(p) => <DateInput control={p} withTime calendarLabel="Choose end date and time" value={form.endAt} onChange={(v) => set('endAt', v)} />}</Field>
             </div>
-            <Field label="Registration deadline (KST)" required hint="Must be in the future and no later than the start. It cannot be changed after it passes." error={fe.registrationDeadline}>
+            <Field label="Registration deadline (KST, optional)" hint="Leave blank to accept registrations until the event starts. Otherwise it must be in the future and no later than the start. It cannot be changed after it passes." error={fe.registrationDeadline}>
               {(p) => <DateInput control={p} withTime calendarLabel="Choose registration deadline" value={form.registrationDeadline} onChange={(v) => set('registrationDeadline', v)} />}
             </Field>
             <Field label="Mode" required error={fe.mode}>
               {(p) => <select {...p} value={form.mode} onChange={(e) => set('mode', e.target.value)}><option value="">Choose…</option>{Object.entries(MODE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>}
             </Field>
             {(form.mode === 'IN_PERSON' || form.mode === 'HYBRID') && <Field label="Venue" required error={fe.venue}>{(p) => <input {...p} maxLength={300} value={form.venue} onChange={(e) => set('venue', e.target.value)} />}</Field>}
-            {(form.mode === 'ONLINE' || form.mode === 'HYBRID') && <Field label="Meeting URL (HTTPS)" required error={fe.meetingUrl}>{(p) => <input {...p} type="url" maxLength={500} value={form.meetingUrl} onChange={(e) => set('meetingUrl', e.target.value)} placeholder="https://" />}</Field>}
+            {(form.mode === 'ONLINE' || form.mode === 'HYBRID') && (
+              <Field label="Meeting URL (HTTPS, optional)" hint="Only Registered students see it. You can add it later; participants are emailed when you do." error={fe.meetingUrl}>
+                {(p) => <input {...p} type="url" maxLength={500} value={form.meetingUrl} onChange={(e) => set('meetingUrl', e.target.value)} placeholder="https://" />}
+              </Field>
+            )}
             <div className="two-col">
               <Field label="Capacity" required={!form.unlimited} hint={event && state !== 'DRAFT' ? `Cannot be lower than the ${event.registeredCount} registered students.` : '1 to 10000'} error={fe.capacity}>
                 {(p) => <input {...p} inputMode="numeric" value={form.unlimited ? '' : form.capacity} disabled={form.unlimited} onChange={(e) => set('capacity', e.target.value)} />}
@@ -320,14 +326,25 @@ export default function EventEditorPage({ scope = 'organizer' }: { scope?: HostS
               <label className="checkbox"><input type="checkbox" checked={form.unlimited} onChange={(e) => set('unlimited', e.target.checked)} />Unlimited capacity</label>
             </div>
             <div className="two-col">
-              <Field label="Contact email" required error={fe.contactEmail}>{(p) => <input {...p} type="email" value={form.contactEmail} onChange={(e) => set('contactEmail', e.target.value)} />}</Field>
+              <Field label="Contact email (optional)" hint={orgEmail ? `Leave blank to use the organization's address (${orgEmail}).` : "Leave blank to use the organization's contact address."} error={fe.contactEmail}>
+                {(p) => <input {...p} type="email" value={form.contactEmail} placeholder={orgEmail} onChange={(e) => set('contactEmail', e.target.value)} />}
+              </Field>
               <Field label="Contact details (optional)" error={fe.contactText}>{(p) => <input {...p} maxLength={500} value={form.contactText} onChange={(e) => set('contactText', e.target.value)} />}</Field>
             </div>
-            <Field label="Event image" required hint="JPEG or PNG, up to 5 MiB and 4096×4096 pixels." error={fe.imageId ?? fe.file}>
-              {(p) => <FileInput control={p} accept="image/jpeg,image/png" onFile={uploadImage} />}
+            <Field label="Event image (optional)" hint="JPEG or PNG, up to 5 MiB and 4096×4096 pixels. Without an image the default banner is shown." error={fe.imageId ?? fe.file}>
+              {(p) => <FileInput key={form.imageId ?? 'no-image'} control={p} accept="image/jpeg,image/png" onFile={uploadImage} />}
             </Field>
-            {form.imageUrl && <img className="editor-image" src={form.imageUrl} alt={form.imageAlt || 'Uploaded event image'} />}
-            <Field label="Image description (alternative text)" required error={fe.imageAlt}>{(p) => <input {...p} maxLength={200} value={form.imageAlt} onChange={(e) => set('imageAlt', e.target.value)} />}</Field>
+            {form.imageUrl && (
+              <div className="row wrap">
+                <img className="editor-image" src={form.imageUrl} alt={form.imageAlt || 'Uploaded event image'} />
+                <button className="btn ghost small-btn danger-text" type="button" onClick={() => setForm((f) => ({ ...f, imageId: null, imageUrl: null, imageAlt: '' }))}>Remove image</button>
+              </div>
+            )}
+            {form.imageId && (
+              <Field label="Image description (alternative text, optional)" hint="Helps screen-reader users. If blank, “Event image for <title>” is used." error={fe.imageAlt}>
+                {(p) => <input {...p} maxLength={200} value={form.imageAlt} onChange={(e) => set('imageAlt', e.target.value)} />}
+              </Field>
+            )}
           </fieldset>
 
           {generalError && <p className="error" role="alert">{generalError}</p>}

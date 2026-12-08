@@ -6,7 +6,7 @@ import { APP_BASE_URL, MAIL_FROM, SMTP_URL } from '../config.js';
 import { formatKst, iso } from '../lib/time.js';
 import { log } from '../lib/log.js';
 import { notFound, conflict } from '../lib/errors.js';
-import { parsePage } from '../lib/validate.js';
+import { isId, parsePage } from '../lib/validate.js';
 
 /* ------------------------------------------------------------------ adapters */
 
@@ -82,6 +82,18 @@ export const eventLink = (eventId) => `${APP_BASE_URL}/events/${eventId}`;
 
 export function eventHeader(event) {
   return `Event: ${event.title}\nWhen: ${formatKst(event.start_at)} – ${formatKst(event.end_at)}`;
+}
+
+/**
+ * Meeting-link line for the registration and promotion mails, which go only to Registered
+ * students. Waitlisted students never get the link (client decision #2). Reminders are queued
+ * ahead of time, so they point to the event page instead of copying a link that may change.
+ */
+export function meetingLinkLine(event) {
+  if (event.mode === 'IN_PERSON') return '';
+  return event.meeting_url
+    ? `\nMeeting link: ${event.meeting_url}`
+    : '\nMeeting link: the organizer has not shared it yet. You will be emailed when it is added.';
 }
 
 /** Suppresses unsent reminders matching the filter. */
@@ -252,6 +264,7 @@ export async function listEmailJobs(query) {
 
 /** Retry a Failed, nonexpired job without creating a new trigger (REQ-MAIL-12). */
 export async function retryEmailJob(id) {
+  if (!isId(id)) throw notFound();
   const job = await db.one(`SELECT * FROM email_jobs WHERE id = ?`, [id]);
   if (!job) throw notFound();
   if (job.status !== 'FAILED') throw conflict('NOT_FAILED', 'Only failed jobs can be retried.');

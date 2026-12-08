@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { eventsApi, metaApi, type DiscoverQuery } from '../api/endpoints';
 import Layout from '../components/Layout';
-import { Badge, DateInput, ErrorBanner, Field, Loading, Pagination, fieldError, useLoader } from '../components/ui';
+import { Badge, DateInput, ErrorBanner, EventBanner, Field, Loading, Pagination, fieldError, useLoader } from '../components/ui';
 import { formatKstRange } from '../lib/format';
 import { AVAILABILITY_LABELS, CATEGORY_LABELS, LANGUAGE_LABELS, MODE_LABELS, languageText, seatsText } from '../lib/labels';
 import type { Category, EventCard, Language, Organization } from '../types/api';
@@ -43,16 +43,14 @@ function availabilityTone(card: EventCard) {
 export function EventCardView({ card }: { card: EventCard }) {
   return (
     <article className="card event-card">
-      {card.imageUrl ? (
-        <img className="event-image" src={card.imageUrl} alt={card.imageAlt ?? ''} loading="lazy" />
-      ) : <div className="event-image placeholder" aria-hidden="true" />}
+      <EventBanner className="event-image" url={card.imageUrl} alt={card.imageAlt} title={card.title} caption={CATEGORY_LABELS[card.category]} />
       <div className="event-card-body">
         <span className="organizer">{card.organization.name}</span>
         <h3><Link to={`/events/${card.id}`}>{card.title}</Link></h3>
         <ul className="meta">
           <li><span className="sr-only">When: </span>{formatKstRange(card.startAt, card.endAt)}</li>
           <li>{CATEGORY_LABELS[card.category]} · {languageText(card.language, card.languageLabel)} · {MODE_LABELS[card.mode]}</li>
-          <li><span className="sr-only">Where: </span>{card.location}</li>
+          {card.location && card.location !== MODE_LABELS[card.mode] && <li><span className="sr-only">Where: </span>{card.location}</li>}
           <li>{seatsText(card)}</li>
         </ul>
         <Badge tone={availabilityTone(card)}>{AVAILABILITY_LABELS[card.availability]}</Badge>

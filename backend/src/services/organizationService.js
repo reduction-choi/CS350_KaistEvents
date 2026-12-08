@@ -134,12 +134,16 @@ export async function updateOrganization(admin, id, body) {
 /** Deactivation blocks new applications and publication, preserving events (REQ-ORG-04). */
 export async function setOrganizationActive(admin, id, active, reason) {
   if (!isId(id)) throw notFound();
+  const text = optionalText(reason);
+  if (text === undefined || (text && len(text) > 1000)) {
+    throw badRequest('Reason too long.', { reason: 'Enter a reason of at most 1000 characters.' });
+  }
   await transaction(async (tx) => {
     const result = await tx.q('UPDATE organizations SET active = ?, updated_at = ? WHERE id = ?', [active ? 1 : 0, now(), id]);
     if (result.affectedRows === 0) throw notFound();
     await audit(tx, {
       actorId: admin.id, action: active ? 'ORG_REACTIVATE' : 'ORG_DEACTIVATE', targetType: 'ORGANIZATION', targetId: id,
-      reason: optionalText(reason) ?? null,
+      reason: text ?? null,
     });
   });
   return serializeOrg(await db.one(`${ORG_SELECT} WHERE o.id = ?`, [id]));

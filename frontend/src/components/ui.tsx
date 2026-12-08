@@ -28,6 +28,27 @@ export function Field({ label, error, hint, required, children }: FieldProps) {
 
 type FieldControlProps = Parameters<FieldProps['children']>[0];
 
+/* ------------------------------------------------------------ event image */
+
+/**
+ * The organizer's image, or the default banner when none was uploaded (client decision #8).
+ * The default banner is decorative text on a gradient, so screen readers get one short label.
+ */
+export function EventBanner({ url, alt, title, caption, className }: {
+  url: string | null;
+  alt?: string | null;
+  title: string;
+  caption?: string;
+  className: string;
+}) {
+  if (url) return <img className={className} src={url} alt={alt || `Event image for ${title}`} loading="lazy" />;
+  return (
+    <div className={`${className} placeholder default-banner`} role="img" aria-label={`Default banner for ${title}`}>
+      <span aria-hidden="true">{caption || 'KAIST Events'}</span>
+    </div>
+  );
+}
+
 const CalendarIcon = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
     <rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18M8 3v4M16 3v4" />

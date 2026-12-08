@@ -3,6 +3,7 @@ import cors from 'cors';
 import { randomUUID } from 'node:crypto';
 import { FORCE_HTTPS, FRONTEND_ORIGIN, IS_PRODUCTION } from './config.js';
 import { HttpError } from './lib/errors.js';
+import { containsNul } from './lib/validate.js';
 import { log } from './lib/log.js';
 import { csrfGuard, loadSession, requireAuth } from './middleware/auth.js';
 import { authRoutes } from './routes/authRoutes.js';
@@ -48,6 +49,14 @@ export function createApp() {
   app.use(cors({ origin: FRONTEND_ORIGIN, credentials: true }));
   app.use(express.json({ limit: '64kb' }));
 
+  // PostgreSQL text cannot hold U+0000: reject it up front instead of failing with a 500.
+  app.use('/api', (req, res, next) => {
+    if (/%00/i.test(req.originalUrl) || containsNul(req.body) || containsNul(req.query)) {
+      return res.status(400).json({ message: 'Text cannot contain null characters (U+0000).', code: 'INVALID_CHARACTERS' });
+    }
+    return next();
+  });
+
   // authenticated responses must never be cached by shared caches (REQ-SEC-10, REQ-SOC-17)
   app.use('/api', (_req, res, next) => {
     res.set('Cache-Control', 'no-store, private');
@@ -85,6 +94,11 @@ export function createApp() {
     }
     if (error?.type === 'entity.too.large') {
       return res.status(413).json({ message: 'Request body too large.', code: 'TOO_LARGE' });
+    }
+    // client errors raised by Express itself, e.g. a malformed %-escape in the path ("Failed to decode param")
+    const clientStatus = Number(error?.status ?? error?.statusCode);
+    if (clientStatus >= 400 && clientStatus < 500) {
+      return res.status(clientStatus === 400 ? 400 : clientStatus).json({ message: 'Bad request.', code: 'BAD_REQUEST' });
     }
     // dependency unavailable: recoverable error, nothing partially committed (REQ-QUAL-04, REQ-COM-06)
     const unavailable = ['ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'ECONNRESET', '57P01', '57P03', '53300', '28P01', '28000', '3D000'].includes(error?.code);
