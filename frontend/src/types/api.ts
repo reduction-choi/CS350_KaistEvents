@@ -125,8 +125,7 @@ export interface EventDetail extends CapacityInfo {
   startAt: string;
   endAt: string;
   registrationDeadline: string;
-  /** The event's contact email, or the organization's when the organizer left it blank. */
-  contactEmail: string | null;
+  contactEmail: string;
   contactText: string | null;
   imageUrl: string | null;
   imageAlt: string | null;
@@ -175,8 +174,6 @@ export interface EditorEvent extends CapacityInfo {
   endAt: string | null;
   registrationDeadline: string | null;
   contactEmail: string | null;
-  /** Used for students when contactEmail is blank. */
-  organizationContactEmail: string | null;
   contactText: string | null;
   imageId: string | null;
   imageUrl: string | null;

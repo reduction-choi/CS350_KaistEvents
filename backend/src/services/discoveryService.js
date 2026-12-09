@@ -5,7 +5,7 @@ import { FieldErrors, notFound } from '../lib/errors.js';
 import { isId, isString, listParam, parsePage } from '../lib/validate.js';
 import {
   CATEGORIES, EVENT_SELECT, LANGUAGES, acceptsRegistration, availability, capacityInfo, effectiveState,
-  contactEmailFor, imageAltText, imageUrl, loadQuestions, locationText, serializeEventCard, serializeQuestion,
+  imageAltText, imageUrl, loadQuestions, locationText, serializeEventCard, serializeQuestion,
 } from './eventCommon.js';
 import { friendsAttending } from './socialService.js';
 import { serializeOwnEnrollment } from './enrollmentService.js';
@@ -169,7 +169,7 @@ export async function eventDetail(viewer, eventId) {
     startAt: iso(event.start_at),
     endAt: iso(event.end_at),
     registrationDeadline: iso(event.registration_deadline),
-    contactEmail: contactEmailFor(event),
+    contactEmail: event.contact_email,
     contactText: event.contact_text,
     imageUrl: imageUrl(event.image_id),
     imageAlt: imageAltText(event),

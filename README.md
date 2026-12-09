@@ -393,9 +393,9 @@ curl -b ck.txt -H "X-Requested-With: KAISTEvents" -H "Content-Type: application/
 
 행사 필드: `title, description, category, tags, language, languageLabel, mode, venue, meetingUrl, capacity(1~10000) 또는 unlimited: true, startAt, endAt, registrationDeadline, contactEmail, contactText, imageId, imageAlt`
 
-게시할 때 필수: `title, description, category, language(OTHER면 languageLabel), mode, venue(대면·하이브리드), capacity 또는 unlimited, startAt, endAt`.
-선택: `imageId·imageAlt`(없으면 기본 배너, alt 비우면 "Event image for <제목>"), `meetingUrl`(나중에 추가 가능, 추가 시 참가자에게 메일), `contactEmail`(비우면 조직 연락처 사용), `registrationDeadline`(비우면 행사 시작 시각), `tags, contactText`. 입력한 값은 형식 검사를 그대로 받습니다.
-미팅 URL은 Registered 학생과 담당 주최자·Admin에게만 보입니다. 학생용 상세 응답의 `meetingUrlStatus`는 `AVAILABLE | REGISTERED_ONLY | NOT_SET | null(대면)`이고, 목록·친구 활동의 `location`에는 URL 대신 `Online`만 들어갑니다.
+게시할 때 필수(SRS REQ-EVENT-03~09): `title, description, category, language(OTHER면 languageLabel), mode, venue(대면·하이브리드), meetingUrl(온라인·하이브리드, HTTPS), capacity 또는 unlimited, startAt, endAt, registrationDeadline, contactEmail`.
+이미지는 클라이언트 결정 #8에 따라 선택입니다(없으면 기본 배너). 이미지를 올리면 `imageAlt`(1~200자)가 필요합니다. `tags, contactText`는 선택입니다.
+미팅 URL은 Registered 학생과 담당 주최자·Admin에게만 보입니다. 학생용 상세 응답의 `meetingUrlStatus`는 `AVAILABLE | REGISTERED_ONLY | NOT_SET(초안) | null(대면)`이고, 목록·친구 활동의 `location`에는 URL 대신 `Online`만 들어갑니다.
 
 ### 6-8. Admin (`/api/admin`, Admin 계정 필요)
 

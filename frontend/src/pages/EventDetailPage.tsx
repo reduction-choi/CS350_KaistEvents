@@ -38,7 +38,7 @@ function EnrollmentPanel({ event, enrollment, onChanged }: { event: EventDetail;
             </button>
           </>
         ) : (
-          <p className="notice">Cancellation closed at {formatKst(enrollment.cancellationCutoff)} (00:00 KST on the event date).{event.contactEmail ? ` Contact the organizer at ${event.contactEmail} if needed.` : ' Contact the organizer if needed.'}</p>
+          <p className="notice">Cancellation closed at {formatKst(enrollment.cancellationCutoff)} (00:00 KST on the event date). Contact the organizer at {event.contactEmail} if needed.</p>
         )
       )}
       <p className="small"><Link to={`/my-events/${enrollment.id}`}>Manage in My Events</Link></p>
@@ -205,17 +205,12 @@ export default function EventDetailPage() {
               {data.meetingUrlStatus === 'REGISTERED_ONLY' && (
                 <div><dt>Meeting link</dt><dd className="muted">Shown here and emailed once you are registered.</dd></div>
               )}
-              {data.meetingUrlStatus === 'NOT_SET' && (
-                <div><dt>Meeting link</dt><dd className="muted">Not shared yet. Registered and waitlisted students are emailed when it is added.</dd></div>
-              )}
               <div><dt>Category</dt><dd>{CATEGORY_LABELS[data.category]}</dd></div>
               <div><dt>Language</dt><dd>{languageText(data.language, data.languageLabel)}</dd></div>
               <div><dt>Capacity</dt><dd>{seatsText(data)}</dd></div>
               <div><dt>Register before</dt><dd>{formatKst(data.registrationDeadline)}</dd></div>
               {data.cancellationCutoff && <div><dt>Cancellation closes</dt><dd>{formatKst(data.cancellationCutoff)}</dd></div>}
-              {(data.contactEmail || data.contactText) && (
-                <div><dt>Contact</dt><dd>{data.contactEmail && <a href={`mailto:${data.contactEmail}`}>{data.contactEmail}</a>}{data.contactEmail && data.contactText ? ' · ' : ''}{data.contactText}</dd></div>
-              )}
+              <div><dt>Contact</dt><dd><a href={`mailto:${data.contactEmail}`}>{data.contactEmail}</a>{data.contactText ? ` · ${data.contactText}` : ''}</dd></div>
               {data.tags && <div><dt>Tags</dt><dd>{data.tags}</dd></div>}
             </dl>
             <h2 className="h-small">About this event</h2>

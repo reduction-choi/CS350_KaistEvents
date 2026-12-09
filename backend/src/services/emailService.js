@@ -89,10 +89,8 @@ export function eventHeader(event) {
  * reminders). Waitlisted students never get the link (client decision #2).
  */
 export function meetingLinkLine(event) {
-  if (event.mode === 'IN_PERSON') return '';
-  return event.meeting_url
-    ? `\nMeeting link: ${event.meeting_url}`
-    : '\nMeeting link: the organizer has not shared it yet. You will be emailed when it is added.';
+  if (event.mode === 'IN_PERSON' || !event.meeting_url) return '';
+  return `\nMeeting link: ${event.meeting_url}`;
 }
 
 /** Suppresses unsent reminders matching the filter. */

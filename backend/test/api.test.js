@@ -283,10 +283,10 @@ describe('KAIST Events API (PostgreSQL)', { skip }, () => {
     assert.equal(draft.status, 201);
     const incomplete = await call(organizer, 'POST', `/organizer/events/${draft.body.id}/publish`, { revision: draft.body.revision });
     assert.equal(incomplete.status, 400);
-    assert.ok(incomplete.body.fieldErrors.description);
-    for (const optional of ['imageId', 'imageAlt', 'contactEmail', 'registrationDeadline', 'meetingUrl']) {
-      assert.equal(incomplete.body.fieldErrors[optional], undefined, `${optional} is optional`);
+    for (const required of ['description', 'contactEmail', 'registrationDeadline']) {
+      assert.ok(incomplete.body.fieldErrors[required], `${required} is required (REQ-EVENT-03)`);
     }
+    assert.equal(incomplete.body.fieldErrors.imageId, undefined, 'image is optional (client decision #8)');
 
     const online = await call(organizer, 'PATCH', `/organizer/events/${draft.body.id}`, {
       revision: draft.body.revision, mode: 'ONLINE', startAt: at(DAY), endAt: at(DAY - HOUR),
@@ -294,7 +294,7 @@ describe('KAIST Events API (PostgreSQL)', { skip }, () => {
     assert.equal(online.status, 200);
     const pub2 = await call(organizer, 'POST', `/organizer/events/${draft.body.id}/publish`, { revision: online.body.revision });
     assert.equal(pub2.status, 400);
-    assert.equal(pub2.body.fieldErrors.meetingUrl, undefined, 'online event may be published before the link is known');
+    assert.ok(pub2.body.fieldErrors.meetingUrl, 'online event without URL rejected (REQ-EVENT-07, AT-05)');
     assert.ok(pub2.body.fieldErrors.endAt, 'end before start rejected');
 
     const stale = await call(organizer, 'PATCH', `/organizer/events/${draft.body.id}`, { revision: draft.body.revision, title: 'x' });
@@ -460,18 +460,26 @@ describe('KAIST Events API (PostgreSQL)', { skip }, () => {
     assert.equal(unlimited.body.waitlistedCount, 0);
   });
 
-  test('Optional event fields: defaults, meeting URL only for Registered, waitlisted overlaps', async () => {
+  test('Image optional (client decision #8); meeting URL only for Registered; waitlisted overlaps', async () => {
     setNow('2027-09-01T03:00:00.000Z');
     const { organizer, org } = await makeOrganizer();
-    // no image, image description, meeting URL, contact email or registration deadline
-    const draft = await call(organizer, 'POST', '/organizer/events', {
+    const fields = {
       organizationId: org.id, title: 'Minimal online talk', description: 'Talk', category: 'SEMINAR', language: 'ENGLISH',
       mode: 'ONLINE', capacity: 1, unlimited: false, startAt: at(3 * DAY), endAt: at(3 * DAY + HOUR),
-    });
+      registrationDeadline: at(2 * DAY), contactEmail: 'talk@kaist.ac.kr', meetingUrl: 'https://zoom.us/j/1',
+    };
+    // no image and no image description: allowed
+    const draft = await call(organizer, 'POST', '/organizer/events', fields);
     assert.equal(draft.status, 201, JSON.stringify(draft.body));
-    const published = await call(organizer, 'POST', `/organizer/events/${draft.body.id}/publish`, { revision: draft.body.revision });
+    // an uploaded image still needs its description (REQ-EVENT-09)
+    const imageId = await uploadImage(organizer);
+    const noAlt = await call(organizer, 'PATCH', `/organizer/events/${draft.body.id}`, { revision: draft.body.revision, imageId });
+    const rejected = await call(organizer, 'POST', `/organizer/events/${draft.body.id}/publish`, { revision: noAlt.body.revision });
+    assert.equal(rejected.status, 400);
+    assert.ok(rejected.body.fieldErrors.imageAlt);
+    const cleared = await call(organizer, 'PATCH', `/organizer/events/${draft.body.id}`, { revision: noAlt.body.revision, imageId: null });
+    const published = await call(organizer, 'POST', `/organizer/events/${draft.body.id}/publish`, { revision: cleared.body.revision });
     assert.equal(published.status, 200, JSON.stringify(published.body));
-    assert.equal(published.body.registrationDeadline, published.body.startAt, 'deadline defaults to the start');
     assert.equal(published.body.imageUrl, null);
 
     const seated = await makeUser({ name: 'Seated' });
@@ -480,15 +488,10 @@ describe('KAIST Events API (PostgreSQL)', { skip }, () => {
     assert.equal((await call(seated, 'POST', `/events/${draft.body.id}/registrations`, {})).status, 201);
     assert.equal((await call(waiting, 'POST', `/events/${draft.body.id}/registrations`, {})).status, 201);
 
-    const view = (await call(outsider, 'GET', `/events/${draft.body.id}`)).body;
-    assert.equal(view.contactEmail, 'club@kaist.ac.kr', 'organization contact email is the fallback');
-    assert.equal(view.meetingUrlStatus, 'NOT_SET');
-    assert.equal(view.imageAlt, null);
-
-    const withUrl = await call(organizer, 'PATCH', `/organizer/events/${draft.body.id}`, {
+    const newUrl = await call(organizer, 'PATCH', `/organizer/events/${draft.body.id}`, {
       revision: published.body.revision, meetingUrl: 'https://zoom.us/j/123',
     });
-    assert.equal(withUrl.status, 200, JSON.stringify(withUrl.body));
+    assert.equal(newUrl.status, 200, JSON.stringify(newUrl.body));
     const forSeated = (await call(seated, 'GET', `/events/${draft.body.id}`)).body;
     assert.equal(forSeated.meetingUrl, 'https://zoom.us/j/123');
     assert.equal(forSeated.meetingUrlStatus, 'AVAILABLE');
@@ -497,6 +500,7 @@ describe('KAIST Events API (PostgreSQL)', { skip }, () => {
       assert.equal(other.meetingUrl, null, 'waitlisted and other students do not get the link');
       assert.equal(other.meetingUrlStatus, 'REGISTERED_ONLY');
       assert.equal(other.location, 'Online');
+      assert.equal(other.imageAlt, null);
     }
     const feed = await call(outsider, 'GET', '/events?q=minimal online talk');
     assert.ok(!JSON.stringify(feed.body).includes('zoom.us'), 'Discover cards never include the link');
@@ -504,6 +508,8 @@ describe('KAIST Events API (PostgreSQL)', { skip }, () => {
     const [waitingMail] = await emailsFor(waiting.email, 'EVENT_CHANGE');
     assert.ok(seatedMail.text_body.includes('https://zoom.us/j/123'));
     assert.ok(!waitingMail.text_body.includes('zoom.us'), 'change email hides the link from the waitlist');
+    const [registration] = await emailsFor(seated.email, 'REGISTRATION');
+    assert.ok(registration.text_body.includes('Meeting link: https://zoom.us/j/1'));
 
     // overlap with a waitlist entry is warned about too (client decision #6)
     const overlapping = await publishEvent(organizer, org, { capacity: 5, startAt: at(3 * DAY + 30 * 60_000), endAt: at(3 * DAY + 2 * HOUR) });
@@ -512,49 +518,31 @@ describe('KAIST Events API (PostgreSQL)', { skip }, () => {
     assert.equal(warn.body.code, 'CONFLICT_ACK_REQUIRED');
     assert.equal(warn.body.conflicts[0].status, 'WAITLISTED');
 
-    // a bad optional value is still rejected
-    const bad = await call(organizer, 'PATCH', `/organizer/events/${draft.body.id}`, { revision: withUrl.body.revision, contactEmail: 'nope' });
-    assert.equal(bad.status, 400);
-    assert.ok(bad.body.fieldErrors.contactEmail);
+    // clearing a required field of a published event is rejected
+    for (const blank of [{ contactEmail: '' }, { registrationDeadline: null }, { meetingUrl: '' }]) {
+      const r = await call(organizer, 'PATCH', `/organizer/events/${draft.body.id}`, { revision: newUrl.body.revision, ...blank });
+      assert.equal(r.status, 400, JSON.stringify(blank));
+    }
   });
 
-  test('Blank deadline follows the start; reminders carry the meeting link as it is when sent', async () => {
+  test('Reminders carry the meeting link as it is when sent', async () => {
     setNow('2027-10-01T03:00:00.000Z');
     const { organizer, org } = await makeOrganizer();
-    const base = {
-      organizationId: org.id, title: 'Follow me', description: 'd', category: 'SEMINAR', language: 'ENGLISH',
-      mode: 'ONLINE', capacity: 10, unlimited: false, startAt: at(3 * DAY), endAt: at(3 * DAY + HOUR),
-    };
-    const draft = await call(organizer, 'POST', '/organizer/events', base);
-    const published = (await call(organizer, 'POST', `/organizer/events/${draft.body.id}/publish`, { revision: draft.body.revision })).body;
-    assert.equal(published.registrationDeadline, published.startAt);
-
-    // the editor sends every field, so the unchanged deadline comes back with the new start
-    const moved = await call(organizer, 'PATCH', `/organizer/events/${published.id}`, {
-      revision: published.revision, startAt: at(4 * DAY), endAt: at(4 * DAY + HOUR), registrationDeadline: published.registrationDeadline,
+    const event = await publishEvent(organizer, org, {
+      title: 'Linked talk', mode: 'ONLINE', venue: null, meetingUrl: 'https://meet.example.org/first',
+      capacity: 10, startAt: at(2 * DAY), endAt: at(2 * DAY + HOUR), registrationDeadline: at(DAY),
     });
-    assert.equal(moved.status, 200, JSON.stringify(moved.body));
-    assert.equal(moved.body.registrationDeadline, at(4 * DAY), 'deadline moved with the start');
-    const earlier = await call(organizer, 'PATCH', `/organizer/events/${published.id}`, { revision: moved.body.revision, startAt: at(2 * DAY) });
-    assert.equal(earlier.status, 200, JSON.stringify(earlier.body));
-    assert.equal(earlier.body.registrationDeadline, at(2 * DAY), 'moving the start earlier works too');
-
-    // a deadline set apart from the start stays where it is
-    const fixed = await publishEvent(organizer, org, { title: 'Fixed deadline', registrationDeadline: at(DAY) });
-    const shifted = await call(organizer, 'PATCH', `/organizer/events/${fixed.id}`, { revision: fixed.revision, startAt: at(5 * DAY), endAt: at(5 * DAY + HOUR) });
-    assert.equal(shifted.body.registrationDeadline, at(DAY));
-
-    // reminder queued before the link exists, sent after it was added
     const student = await makeUser({ name: 'Reminded' });
-    assert.equal((await call(student, 'POST', `/events/${published.id}/registrations`, {})).status, 201);
-    const withUrl = await call(organizer, 'PATCH', `/organizer/events/${published.id}`, { revision: earlier.body.revision, meetingUrl: 'https://meet.example.org/late' });
-    assert.equal(withUrl.status, 200);
-    advance(DAY + 60_000); // past the 24h reminder (start is 2 days out)
+    assert.equal((await call(student, 'POST', `/events/${event.id}/registrations`, {})).status, 201);
+    // reminder queued now; link changed afterwards
+    const changed = await call(organizer, 'PATCH', `/organizer/events/${event.id}`, { revision: event.revision, meetingUrl: 'https://meet.example.org/late' });
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    advance(DAY + 60_000); // past the 24h reminder
     await mods.email.processDueEmails(500);
     const reminder = mods.sink.outbox.filter((m) => m.to === student.email && /Reminder/.test(m.subject)).at(-1);
     assert.ok(reminder, 'reminder sent');
     assert.match(reminder.text, /Meeting link: https:\/\/meet\.example\.org\/late/);
-    assert.ok(!reminder.text.includes('[[meeting-link]]'));
+    assert.ok(!reminder.text.includes('first') && !reminder.text.includes('[[meeting-link]]'));
   });
 
   test('Malformed input gets 4xx, never 500: null characters, bad dates, long values, bad paths', async () => {

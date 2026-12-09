@@ -9,7 +9,7 @@ export const MODES = ['IN_PERSON', 'ONLINE', 'HYBRID'];
 
 export const EVENT_SELECT = `
   SELECT e.*, o.name AS organization_name, o.type AS organization_type, o.affiliation_id AS organization_affiliation_id,
-         o.active AS organization_active, o.contact_email AS organization_contact_email,
+         o.active AS organization_active,
          (SELECT COUNT(*) FROM enrollments x WHERE x.event_id = e.id AND x.status = 'REGISTERED') AS registered_count,
          (SELECT COUNT(*) FROM enrollments x WHERE x.event_id = e.id AND x.status = 'WAITLISTED') AS waitlisted_count
     FROM events e JOIN organizations o ON o.id = e.organization_id`;
@@ -47,17 +47,11 @@ export function locationText(event) {
 
 export const imageUrl = (id) => (id ? `/api/images/${id}` : null);
 
-/** Alt text for an uploaded image; organizers may leave it blank (client decision #8). */
+/** Alt text of an uploaded image; null without one (the default banner labels itself, client decision #8). */
 export function imageAltText(event) {
   if (!event.image_id) return null;
   return event.image_alt || `Event image for ${event.title}`;
 }
-
-/** Contact address shown to students: the event's own, otherwise the organization's. */
-export const contactEmailFor = (event) => event.contact_email || event.organization_contact_email || null;
-
-/** Registration closes at the event start when the organizer sets no separate deadline. */
-export const defaultRegistrationDeadline = (event) => event.registration_deadline ?? event.start_at ?? null;
 
 export function capacityInfo(event) {
   const registered = Number(event.registered_count ?? 0);
@@ -127,7 +121,6 @@ export function serializeEventForEditor(event, questions, at) {
     endAt: iso(event.end_at),
     registrationDeadline: iso(event.registration_deadline),
     contactEmail: event.contact_email,
-    organizationContactEmail: event.organization_contact_email ?? null,
     contactText: event.contact_text,
     imageId: event.image_id,
     imageUrl: imageUrl(event.image_id),
