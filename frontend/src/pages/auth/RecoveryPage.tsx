@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, errorMessage } from '../../api/client';
 import { authApi } from '../../api/endpoints';
 import { Field, fieldError } from '../../components/ui';
+import { ThemeSelect } from '../../theme/ThemeContext';
 
 /** Password recovery re-verifies mailbox possession (REQ-AUTH-13). */
 export default function RecoveryPage() {
@@ -26,6 +27,7 @@ export default function RecoveryPage() {
   return (
     <div className="auth-wrap">
       <div className="card auth-card">
+        <div className="push-right"><ThemeSelect /></div>
         <h1>Reset password</h1>
         {step === 'email' ? (
           <form className="stack" noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); run(async () => {

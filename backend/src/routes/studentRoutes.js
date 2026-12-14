@@ -14,6 +14,7 @@ import {
 import { CATEGORIES, LANGUAGES, MODES } from '../services/eventCommon.js';
 import * as kaistFeed from '../services/kaistFeedService.js';
 import { getEventAttachment, sendDownload } from '../services/eventAttachmentService.js';
+import { translateEventContent } from '../services/translationService.js';
 
 /** All routes here require an authenticated active account (mounted after requireAuth). */
 export const studentRoutes = Router();
@@ -28,6 +29,20 @@ studentRoutes.get('/departments', ah(async (_req, res) => res.json(await listDep
 // ---- discovery & details (REQ-DISC)
 studentRoutes.get('/events', ah(async (req, res) => res.json(await discover(req.query))));
 studentRoutes.get('/events/:eventId', ah(async (req, res) => res.json(await eventDetail(req.user, req.params.eventId))));
+studentRoutes.post('/events/:eventId/translate', ah(async (req, res) => {
+  const targetLanguage = req.body?.targetLanguage;
+  if (!['ENGLISH', 'KOREAN'].includes(targetLanguage)) {
+    throw badRequest('Choose a supported translation language.', { targetLanguage: 'Choose English or Korean.' });
+  }
+  const event = await eventDetail(req.user, req.params.eventId);
+  if (event.deleted) throw notFound();
+  const providerLanguage = targetLanguage === 'ENGLISH' ? 'en' : 'ko';
+  const [title, description] = await Promise.all([
+    translateEventContent(event.title, providerLanguage),
+    translateEventContent(event.description || '', providerLanguage),
+  ]);
+  res.json({ title, description, targetLanguage });
+}));
 
 // ---- registration (REQ-REG)
 studentRoutes.post('/events/:eventId/registrations', ah(async (req, res) => {
