@@ -71,7 +71,5 @@ Notes:
 | `KAIST_ATTACHMENT_MAX_BYTES` / `EVENT_ATTACHMENT_MAX_BYTES` | `10485760` (10 MB) | Maximum size per email attachment / per event attachment |
 | `KAIST_PYTHON` | `python` on Windows, `python3` elsewhere | Python used to run the crawler |
 | frontend `VITE_API_BASE_URL` | `/api` | API path the frontend calls |
-| `TRANSLATION_URL` | – | Optional LibreTranslate-compatible `/translate` endpoint for event title and description |
-| `TRANSLATION_API_KEY` | – | Optional API key for the configured translation provider |
 
 Precedence: environment variables set in the terminal > `backend/.env` > defaults in `backend/src/config.js`.
