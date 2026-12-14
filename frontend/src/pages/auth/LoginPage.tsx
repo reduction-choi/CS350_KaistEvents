@@ -4,6 +4,7 @@ import { ApiError } from '../../api/client';
 import { authApi } from '../../api/endpoints';
 import { useSession } from '../../auth/SessionContext';
 import { Field } from '../../components/ui';
+import { ThemeSelect } from '../../theme/ThemeContext';
 
 /** Only allow same-app relative paths as the return target. */
 export const safeNext = (value: string | null) => (value && value.startsWith('/') && !value.startsWith('//') ? value : '/discover');
@@ -39,6 +40,7 @@ export default function LoginPage() {
   return (
     <div className="auth-wrap">
       <form className="card auth-card" onSubmit={onSubmit} noValidate>
+        <div className="push-right"><ThemeSelect /></div>
         <h1>KAIST Events</h1>
         <p className="muted">Log in with your KAIST email.</p>
         {params.get('signedUp') && <p className="notice" role="status">Account created. Welcome!</p>}

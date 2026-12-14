@@ -11,6 +11,12 @@ import { formatKst, formatKstRange } from '../lib/format';
 import { AVAILABILITY_LABELS, CATEGORY_LABELS, ENROLLMENT_LABELS, MODE_LABELS, languageText, seatsText } from '../lib/labels';
 import type { Conflict, EventDetail, OwnEnrollment, Visibility } from '../types/api';
 
+interface EventTranslation {
+  title: string;
+  description: string;
+  targetLanguage: 'ENGLISH' | 'KOREAN';
+}
+
 function EnrollmentPanel({ event, enrollment, onChanged }: { event: EventDetail; enrollment: OwnEnrollment; onChanged: () => void }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -164,9 +170,26 @@ export default function EventDetailPage() {
   const navigate = useNavigate();
   const [message, setMessage] = useState('');
   const [registered, setRegistered] = useState<{ title: string; message: string } | null>(null);
+  const [translation, setTranslation] = useState<EventTranslation | null>(null);
+  const [translationError, setTranslationError] = useState<unknown>(null);
+  const [translating, setTranslating] = useState(false);
   const { data, error, loading, reload } = useLoader(() => eventsApi.detail(eventId), [eventId]);
 
-  useEffect(() => { setMessage(''); }, [eventId]);
+  useEffect(() => { setMessage(''); setTranslation(null); setTranslationError(null); }, [eventId]);
+
+  const translateEvent = async (targetLanguage: 'ENGLISH' | 'KOREAN') => {
+    if (translating) return;
+    setTranslating(true);
+    setTranslationError(null);
+    try {
+      setTranslation(await eventsApi.translate(eventId, targetLanguage));
+    } catch (err) {
+      setTranslationError(err);
+    } finally {
+      setTranslating(false);
+    }
+  };
+  const translationErrorMessage = translationError ? errorMessage(translationError) : '';
 
   return (
     <Layout>
@@ -191,9 +214,28 @@ export default function EventDetailPage() {
             {data.state === 'CANCELLED' && (
               <div className="notice" role="status"><strong>This event was cancelled.</strong>{data.cancellationReason ? ` Reason: ${data.cancellationReason}` : ''} This page is read-only.</div>
             )}
-            <EventBanner className="detail-image" url={data.imageUrl} alt={data.imageAlt} title={data.title} caption={data.organization.name} />
+            <EventBanner className="detail-image" url={data.imageUrl} alt={data.imageAlt} title={translation?.title ?? data.title} caption={data.organization.name} />
             <p className="organizer">{data.organization.name}</p>
-            <h1>{data.title}</h1>
+            <h1>{translation?.title ?? data.title}</h1>
+            <div className="translation-controls" aria-label="Event content translation">
+              {translation ? (
+                <>
+                  <span className="translation-label" role="status">Translated into {translation.targetLanguage === 'ENGLISH' ? 'English' : 'Korean'}</span>
+                  <button className="btn ghost small-btn" type="button" onClick={() => setTranslation(null)}>Show original content</button>
+                </>
+              ) : (
+                <>
+                  <button className="btn ghost small-btn" type="button" disabled={translating} onClick={() => translateEvent('ENGLISH')}>Translate to English</button>
+                  <button className="btn ghost small-btn" type="button" disabled={translating} onClick={() => translateEvent('KOREAN')}>Translate to Korean</button>
+                </>
+              )}
+            </div>
+            {translating && <p className="muted small" role="status">Translating event title and description… Original content remains displayed.</p>}
+            {translationError !== null && (
+              <p className="error" role="alert">
+                Translation failed: {String(translationErrorMessage)} The original event content is unchanged.
+              </p>
+            )}
             <p><Badge tone={data.availability === 'OPEN' ? 'ok' : data.availability === 'FULL' ? 'warn' : 'muted'}>{AVAILABILITY_LABELS[data.availability]}</Badge></p>
             <dl className="my-event-meta">
               <div><dt>When</dt><dd>{formatKstRange(data.startAt, data.endAt)}</dd></div>
@@ -214,7 +256,7 @@ export default function EventDetailPage() {
               {data.tags && <div><dt>Tags</dt><dd>{data.tags}</dd></div>}
             </dl>
             <h2 className="h-small">About this event</h2>
-            <p className="pre-wrap">{data.description}</p>
+            <p className="pre-wrap">{translation?.description ?? data.description}</p>
             <EventAttachmentList eventId={data.id} files={data.attachments ?? []} />
             {data.canManage && <p className="small muted">You manage this event. <Link to={me?.isAdmin ? `/admin/events/${data.id}/edit` : `/organizer/events/${data.id}/edit`}>Open editor</Link></p>}
           </article>

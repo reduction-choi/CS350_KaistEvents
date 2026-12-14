@@ -18,6 +18,7 @@ import OrganizerDashboard from './pages/organizer/OrganizerDashboard';
 import EventEditorPage from './pages/organizer/EventEditorPage';
 import ParticipantsPage from './pages/organizer/ParticipantsPage';
 import AdminPage from './pages/admin/AdminPage';
+import { ThemeProvider } from './theme/ThemeContext';
 
 const auth = (node: ReactNode) => <RequireAuth>{node}</RequireAuth>;
 const organizer = (node: ReactNode) => <RequireAuth organizer>{node}</RequireAuth>;
@@ -25,8 +26,9 @@ const admin = (node: ReactNode) => <RequireAuth admin>{node}</RequireAuth>;
 
 export default function App() {
   return (
-    <SessionProvider>
-      <BrowserRouter>
+    <ThemeProvider>
+      <SessionProvider>
+        <BrowserRouter>
         <Routes>
           {/* public: signup, verification, login and recovery only (SRS 2.3) */}
           <Route path="/login" element={<LoginPage />} />
@@ -60,7 +62,8 @@ export default function App() {
           <Route path="/events" element={<Navigate to="/discover" replace />} />
           <Route path="*" element={<Navigate to="/discover" replace />} />
         </Routes>
-      </BrowserRouter>
-    </SessionProvider>
+        </BrowserRouter>
+      </SessionProvider>
+    </ThemeProvider>
   );
 }

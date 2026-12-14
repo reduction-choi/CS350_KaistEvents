@@ -5,6 +5,7 @@ import { authApi } from '../../api/endpoints';
 import { useSession } from '../../auth/SessionContext';
 import { Field, fieldError } from '../../components/ui';
 import { formatKst } from '../../lib/format';
+import { ThemeSelect } from '../../theme/ThemeContext';
 
 type Step = 'details' | 'code' | 'password';
 
@@ -100,6 +101,7 @@ export default function SignupPage() {
   return (
     <div className="auth-wrap">
       <div className="card auth-card wide">
+        <div className="push-right"><ThemeSelect /></div>
         <h1>Create your account</h1>
         <ol className="steps" aria-label="Signup steps">
           <li aria-current={step === 'details' ? 'step' : undefined}>1. KAIST email</li>

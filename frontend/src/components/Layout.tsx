@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { isOrganizer, useSession } from '../auth/SessionContext';
+import { ThemeSelect } from '../theme/ThemeContext';
 
 /** Persistent navigation: Discover, My Events, Friends, Profile, Help (+ Organizer/Admin when permitted). */
 export default function Layout({ children }: { children: ReactNode }) {
@@ -25,6 +26,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             {isOrganizer(me) && <NavLink to="/organizer">Organizer</NavLink>}
             {me.isAdmin && <NavLink to="/admin">Admin</NavLink>}
             <span className="nav-user" aria-label="Signed in as">{me.name}</span>
+            <ThemeSelect inHeader />
             <button
               className="btn ghost small-btn"
               type="button"

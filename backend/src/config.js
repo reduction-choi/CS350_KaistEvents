@@ -94,6 +94,10 @@ export const FORCE_HTTPS = IS_PRODUCTION && process.env.FORCE_HTTPS !== 'false';
 export const LIFECYCLE_INTERVAL_MS = Number(process.env.LIFECYCLE_INTERVAL_MS ?? 30_000);
 export const EMAIL_INTERVAL_MS = Number(process.env.EMAIL_INTERVAL_MS ?? 10_000);
 
+/** Optional LibreTranslate-compatible provider for event content translation. */
+export const TRANSLATION_URL = (process.env.TRANSLATION_URL ?? '').trim();
+export const TRANSLATION_API_KEY = process.env.TRANSLATION_API_KEY ?? '';
+
 export const SESSION_COOKIE = 'ke_sid';
 export const SESSION_IDLE_MS = 30 * 60 * 1000;
 export const SESSION_ABSOLUTE_MS = 24 * 60 * 60 * 1000;

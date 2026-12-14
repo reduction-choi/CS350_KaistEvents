@@ -80,6 +80,7 @@ Sign-up, login and recovery are called without logging in.
 | GET | `/organizations` · `/departments` | – | Active organizations / active departments |
 | GET | `/events` | `q, from, to, category, language, organizationId, departmentId, location, freeOnly, page` | `Paged<EventCard>`. Comma-separated multi-select (OR within a filter, AND across filters), ordered by start time |
 | GET | `/events/:eventId` | – | `EventDetail` (questions, `myEnrollment`, `friendsAttending`, `cancellationCutoff`, `registerAction`). A deleted event returns `{ deleted: true, title, organization, startAt, endAt }` |
+| POST | `/events/:eventId/translate` | `{ targetLanguage: "ENGLISH" \| "KOREAN" }` | `{ title, description, targetLanguage }`. Translates only event title and description without changing database content. Returns `503 TRANSLATION_UNAVAILABLE` or `502 TRANSLATION_FAILED` when a provider is unavailable. |
 | POST | `/events/:eventId/registrations` | `{ answers: { questionId: value }, visibility, acknowledgeConflicts?, acknowledgeCutoff? }` | `201` when created, `200 { created: false }` if it already exists. Automatically `WAITLISTED` when no seat is free |
 | POST | `/enrollments/:enrollmentId/cancel` | – | `{ enrollment, promoted }`. Only before 00:00 KST on the event date |
 | GET | `/events/:eventId/attachments/:attachmentId` | – | Download an event attachment (only for people who can see the event; drafts only for its organizer and Admins) |
