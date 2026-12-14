@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ApiError, errorMessage } from '../api/client';
 import { authApi } from '../api/endpoints';
 
@@ -178,6 +179,40 @@ export function ConfirmDialog({ open, title, children, confirmLabel, danger, bus
         <button className={`btn ${danger ? 'danger' : 'primary'}`} type="button" onClick={onConfirm} disabled={busy || confirmDisabled}>
           {busy ? 'Working…' : confirmLabel}
         </button>
+      </div>
+    </dialog>
+  );
+}
+
+/**
+ * Confirms a finished action, then moves to another page after a short pause.
+ * "Go now" (or Escape) leaves at once.
+ */
+export function RedirectNotice({ title, message, to, destination, delayMs = 3000 }: {
+  title: string;
+  message: string;
+  to: string;
+  destination: string;
+  delayMs?: number;
+}) {
+  const navigate = useNavigate();
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const [secondsLeft, setSecondsLeft] = useState(Math.ceil(delayMs / 1000));
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    const leave = setTimeout(() => navigate(to), delayMs);
+    const tick = setInterval(() => setSecondsLeft((s) => Math.max(0, s - 1)), 1000);
+    return () => { clearTimeout(leave); clearInterval(tick); };
+  }, [navigate, to, delayMs]);
+  return (
+    <dialog ref={ref} className="dialog" aria-labelledby={titleId} onCancel={(e) => { e.preventDefault(); navigate(to); }}>
+      <h2 id={titleId}>{title}</h2>
+      <p role="status">{message}</p>
+      <p className="muted small">Going to {destination} in {secondsLeft} s…</p>
+      <div className="dialog-actions">
+        <button className="btn primary" type="button" autoFocus onClick={() => navigate(to)}>Go now</button>
       </div>
     </dialog>
   );

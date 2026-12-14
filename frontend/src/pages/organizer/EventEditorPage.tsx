@@ -5,7 +5,7 @@ import { hostApi, imagesApi, organizerApi, type HostScope } from '../../api/endp
 import { useSession } from '../../auth/SessionContext';
 import Layout from '../../components/Layout';
 import { AttachmentsEditor } from '../../components/Attachments';
-import { Badge, ConfirmDialog, DateInput, ErrorBanner, EventBanner, Field, FileInput, Loading } from '../../components/ui';
+import { Badge, ConfirmDialog, DateInput, ErrorBanner, EventBanner, Field, FileInput, Loading, RedirectNotice } from '../../components/ui';
 import { formatKst, formatKstRange, fromKstInput, isKstInput, toKstInput } from '../../lib/format';
 import { CATEGORY_LABELS, LANGUAGE_LABELS, MODE_LABELS, STATE_LABELS, languageText } from '../../lib/labels';
 import type { Category, EditorEvent, Language, Mode, Question } from '../../types/api';
@@ -162,6 +162,7 @@ export default function EventEditorPage({ scope = 'organizer' }: { scope?: HostS
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
+  const [done, setDone] = useState<{ title: string; message: string } | null>(null);
 
   const load = (id: string) => {
     setLoading(true);
@@ -191,14 +192,15 @@ export default function EventEditorPage({ scope = 'organizer' }: { scope?: HostS
     return Object.keys(errors).length === 0;
   };
 
-  const save = async (): Promise<EditorEvent | null> => {
+  /** `openEditor`: after creating a new draft, move to its edit URL (skipped when publishing right away). */
+  const save = async ({ openEditor = true } = {}): Promise<EditorEvent | null> => {
     if (!validateLocal()) return null;
     setBusy(true); setError(null); setMessage('');
     try {
       let result: EditorEvent;
       if (isNew && !event) {
         result = await organizerApi.createDraft({ organizationId, ...toBody(form) });
-        navigate(`/organizer/events/${result.id}/edit`, { replace: true });
+        if (openEditor) navigate(`/organizer/events/${result.id}/edit`, { replace: true });
       } else {
         result = await hostApi(scope).update(event!.id, { revision: event!.revision, ...toBody(form) });
       }
@@ -215,19 +217,32 @@ export default function EventEditorPage({ scope = 'organizer' }: { scope?: HostS
     }
   };
 
+  /** Drafts stay open for questions and attachments; finished edits of a published event leave the editor. */
+  const saveChanges = async () => {
+    const published = Boolean(event) && state !== 'DRAFT';
+    const emailed = criticalChanges.length > 0;
+    const result = await save();
+    if (result && published) {
+      setDone({
+        title: 'Changes saved',
+        message: emailed ? 'Registered and waitlisted students were emailed about the important changes.' : 'The event is updated.',
+      });
+    }
+  };
+
   const onSave = () => {
     if (event && state !== 'DRAFT' && criticalChanges.length) setConfirmCritical(criticalChanges);
-    else save();
+    else saveChanges();
   };
 
   const onPublish = async () => {
-    const saved = await save();
+    const saved = await save({ openEditor: false });
     if (!saved) return;
     setBusy(true); setError(null);
     try {
       const result = await organizerApi.publish(saved.id, saved.revision);
       setEvent(result);
-      setMessage('Published! The event is now visible in Discover.');
+      setDone({ title: 'Event published', message: `“${result.title}” is now visible in Discover.` });
     } catch (err) { setError(err); } finally { setBusy(false); }
   };
 
@@ -376,7 +391,7 @@ export default function EventEditorPage({ scope = 'organizer' }: { scope?: HostS
         confirmLabel="Save and notify"
         busy={busy}
         onCancel={() => setConfirmCritical(null)}
-        onConfirm={async () => { setConfirmCritical(null); await save(); }}
+        onConfirm={async () => { setConfirmCritical(null); await saveChanges(); }}
       >
         <p>The following important fields changed. All {event ? event.registeredCount + event.waitlistedCount : 0} registered and waitlisted students will receive an email with the previous and new values:</p>
         <ul>{confirmCritical?.map((c) => <li key={c}>{c}</li>)}</ul>
@@ -405,6 +420,10 @@ export default function EventEditorPage({ scope = 'organizer' }: { scope?: HostS
           {(p) => <textarea {...p} rows={3} maxLength={1000} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />}
         </Field>
       </ConfirmDialog>
+      {done && (
+        <RedirectNotice title={done.title} message={done.message} to={backTo}
+          destination={scope === 'admin' ? 'the event list' : 'your dashboard'} />
+      )}
     </Layout>
   );
 }

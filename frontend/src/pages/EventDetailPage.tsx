@@ -6,7 +6,7 @@ import { useSession } from '../auth/SessionContext';
 import Layout from '../components/Layout';
 import { EventAttachmentList } from '../components/Attachments';
 import ScheduleTimeline from '../components/ScheduleTimeline';
-import { Avatar, Badge, ConfirmDialog, ErrorBanner, EventBanner, Field, Loading, useLoader } from '../components/ui';
+import { Avatar, Badge, ConfirmDialog, ErrorBanner, EventBanner, Field, Loading, RedirectNotice, useLoader } from '../components/ui';
 import { formatKst, formatKstRange } from '../lib/format';
 import { AVAILABILITY_LABELS, CATEGORY_LABELS, ENROLLMENT_LABELS, MODE_LABELS, languageText, seatsText } from '../lib/labels';
 import type { Conflict, EventDetail, OwnEnrollment, Visibility } from '../types/api';
@@ -71,7 +71,7 @@ function EnrollmentPanel({ event, enrollment, onChanged }: { event: EventDetail;
   );
 }
 
-function RegistrationForm({ event, defaultVisibility, onDone }: { event: EventDetail; defaultVisibility: Visibility; onDone: (message: string) => void }) {
+function RegistrationForm({ event, defaultVisibility, onDone }: { event: EventDetail; defaultVisibility: Visibility; onDone: (title: string, message: string) => void }) {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [visibility, setVisibility] = useState<Visibility>(defaultVisibility);
   const [cutoffAck, setCutoffAck] = useState(false);
@@ -87,9 +87,8 @@ function RegistrationForm({ event, defaultVisibility, onDone }: { event: EventDe
     try {
       const result = await eventsApi.register(event.id, { answers, visibility, acknowledgeConflicts, acknowledgeCutoff: cutoffAck });
       setConflicts(null);
-      onDone(result.enrollment.status === 'REGISTERED'
-        ? 'You are registered. A confirmation email is on its way.'
-        : `The event is full, so you joined the waitlist at position ${result.enrollment.waitlistPosition}.`);
+      if (result.enrollment.status === 'REGISTERED') onDone('You are registered', 'A confirmation email is on its way.');
+      else onDone('You joined the waitlist', `The event is full, so you are at position ${result.enrollment.waitlistPosition} on the waitlist.`);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'CONFLICT_ACK_REQUIRED') setConflicts((err.details.conflicts as Conflict[]) ?? []);
       else setError(err);
@@ -164,6 +163,7 @@ export default function EventDetailPage() {
   const { me } = useSession();
   const navigate = useNavigate();
   const [message, setMessage] = useState('');
+  const [registered, setRegistered] = useState<{ title: string; message: string } | null>(null);
   const { data, error, loading, reload } = useLoader(() => eventsApi.detail(eventId), [eventId]);
 
   useEffect(() => { setMessage(''); }, [eventId]);
@@ -224,7 +224,7 @@ export default function EventDetailPage() {
             {data.myEnrollment && (data.myEnrollment.status === 'REGISTERED' || data.myEnrollment.status === 'WAITLISTED') ? (
               <EnrollmentPanel event={data} enrollment={data.myEnrollment} onChanged={() => { setMessage('Your enrollment was cancelled.'); reload(); }} />
             ) : data.canRegister && me ? (
-              <RegistrationForm event={data} defaultVisibility={me.defaultVisibility} onDone={(text) => { setMessage(text); reload(); }} />
+              <RegistrationForm event={data} defaultVisibility={me.defaultVisibility} onDone={(title, text) => setRegistered({ title, message: text })} />
             ) : (
               <section className="card">
                 <p className="h-small">{AVAILABILITY_LABELS[data.availability]}</p>
@@ -247,6 +247,7 @@ export default function EventDetailPage() {
           </aside>
         </div>
       )}
+      {registered && <RedirectNotice title={registered.title} message={registered.message} to="/discover" destination="Discover" />}
     </Layout>
   );
 }
