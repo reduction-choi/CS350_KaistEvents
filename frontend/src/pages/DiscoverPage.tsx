@@ -119,7 +119,6 @@ export default function DiscoverPage() {
                 <label key={l} className="checkbox"><input type="checkbox" checked={draft.language?.includes(l) ?? false} onChange={() => toggle('language', l)} />{LANGUAGE_LABELS[l]}</label>
               ))}
             </div>
-            <p className="muted small">Bilingual events match both English and Korean.</p>
           </fieldset>
           <Field label="Organizer">
             {(p) => (

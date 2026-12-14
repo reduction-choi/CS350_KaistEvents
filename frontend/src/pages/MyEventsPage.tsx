@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import Layout from '../components/Layout';
 import ScheduleTimeline from '../components/ScheduleTimeline';
 import { ConfirmDialog } from '../components/ui';
+import { formatKstDate } from '../lib/format';
 import { myEventsService } from '../services/myEventsService';
 import type { EnrollmentVisibility, MyEventsPage as MyEventsResult, MyEventsTab, MyEventItem } from '../types';
 
@@ -340,8 +341,7 @@ function MyEventDetail({ enrollmentId }: { enrollmentId: string }) {
                 <div className="deadline-note">
                   <dt>Cancellation deadline information</dt>
                   <dd>
-                    The cancellation deadline is before {formatKst(item.cancellationDeadline)}.
-                    This is 00:00 KST on the event start date, not 24 hours before the event; cancellation is unavailable at or after this time.
+                    The cancellation deadline is before {formatKstDate(item.cancellationDeadline)} 00:00 KST.
                   </dd>
                 </div>
               )}
@@ -350,7 +350,6 @@ function MyEventDetail({ enrollmentId }: { enrollmentId: string }) {
             {item.visibilityEditable && (
               <form className="visibility-form" onSubmit={saveVisibility}>
                 <label htmlFor="enrollment-visibility">Visibility</label>
-                <p className="muted small">Public means “Public to friends”; it is not internet-wide.</p>
                 <select
                   id="enrollment-visibility"
                   value={visibility}

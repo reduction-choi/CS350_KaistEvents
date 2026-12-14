@@ -70,7 +70,7 @@ function ProfileForm() {
           </select>
         )}
       </Field>
-      <Field label="Default visibility for new enrollments" hint="Applies only to enrollments you create from now on. Public means accepted friends only." error={fieldError(error, 'defaultVisibility')}>
+      <Field label="Default visibility for new enrollments" error={fieldError(error, 'defaultVisibility')}>
         {(p) => (
           <select {...p} value={defaultVisibility} onChange={(e) => setDefaultVisibility(e.target.value as Visibility)}>
             <option value="PRIVATE">Private</option>
@@ -121,7 +121,7 @@ function OrganizerApplications() {
   return (
     <section className="card stack" aria-labelledby="apps-h">
       <h2 id="apps-h" className="h-small">Organizer access</h2>
-      <p className="muted small">Request permission to publish events for a club or department. An Admin reviews your evidence; each organization has one organizer account.</p>
+      <p className="muted small">Ask to publish events for a club or department. An Admin will review your request.</p>
       <form className="stack" noValidate onSubmit={async (e) => {
         e.preventDefault(); setError(null); setMessage('');
         try {
@@ -223,7 +223,7 @@ export default function ProfilePage() {
   return (
     <Layout>
       <h1>Your profile</h1>
-      <p className="notice">KAIST Events notifies you by <strong>email only</strong> (registrations, changes, reminders 24 hours and 1 hour before events, friend requests and announcements). There is no in-app inbox.</p>
+      <p className="notice">KAIST Events notifies you by <strong>email only</strong>.</p>
       <div className="two-panel">
         <ProfileForm />
         <div className="stack">
