@@ -308,7 +308,3 @@ th { background: var(--bg); white-space: nowrap; }
 
 .file-list { list-style: none; padding: 0; margin: 4px 0; display: grid; gap: 6px; }
 .file-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; overflow-wrap: anywhere; }
-
-/* Event content translation */
-.translation-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 16px; }
-.translation-label { display: inline-flex; align-items: center; min-height: 32px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--primary-light); color: var(--primary); font-size: 0.85rem; font-weight: 700; }

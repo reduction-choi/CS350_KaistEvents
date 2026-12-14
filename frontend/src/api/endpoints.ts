@@ -41,8 +41,6 @@ export interface DiscoverQuery {
 export const eventsApi = {
   discover: (query: DiscoverQuery) => api.get<Paged<EventCard>>('/events', { ...query }),
   detail: (id: string) => api.get<EventDetail | EventTombstone>(`/events/${id}`),
-  translate: (id: string, targetLanguage: 'ENGLISH' | 'KOREAN') =>
-    api.post<{ title: string; description: string; targetLanguage: 'ENGLISH' | 'KOREAN' }>(`/events/${id}/translate`, { targetLanguage }),
   register: (id: string, body: { answers: Record<string, string>; visibility: Visibility; acknowledgeConflicts?: boolean; acknowledgeCutoff?: boolean }) =>
     api.post<{ created: boolean; enrollment: OwnEnrollment }>(`/events/${id}/registrations`, body),
   cancelEnrollment: (enrollmentId: string) =>
